@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>본사 스탭_사업팀 주간 회의 · 대교디앤에스 AX Portal</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Pretendard', 'system-ui', 'sans-serif'] },
+          colors: {
+            navy:  { 50:'#F1F4F9', 100:'#DFE6F0', 200:'#BCCADE', 500:'#2F4E78', 600:'#1E3A5F', 700:'#16304F', 800:'#0F2440', 900:'#0A1A30' },
+            fairway: { 50:'#EEF6F1', 100:'#D5EADD', 500:'#2E7D52', 600:'#236642', 700:'#1B5135' },
+            sheet: { head: '#1F4E8C' }, // PPT 양식의 표 머리글 색
+          },
+          boxShadow: { card: '0 1px 2px rgba(15,36,64,.04), 0 1px 3px rgba(15,36,64,.06)' },
+        },
+      },
+    };
+  </script>
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script>window.react = window.React; /* lucide-react UMD는 소문자 전역 'react'를 참조 */</script>
+  <script src="https://unpkg.com/lucide-react@0.263.1/dist/umd/lucide-react.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+
+  <!-- 로그인 · 공유 저장소 (Supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./assets/auth.js"></script>
+  <script src="./assets/meeting-store.js"></script>
+
+  <style>
+    body { -webkit-font-smoothing: antialiased; }
+    .fade-in { animation: fadeIn .18s ease-out; }
+    .slide-in { animation: slideIn .22s ease-out; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+    @keyframes slideIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+    @media print {
+      @page { size: A4 landscape; margin: 10mm; }
+      body { background: #fff !important; }
+      .no-print { display: none !important; }
+      .print-area { box-shadow: none !important; border: 0 !important; padding: 0 !important; }
+      .print-area table { font-size: 11px; }
+      .print-page { break-after: page; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+  const { useState, useEffect, useCallback, useRef } = React;
+  const Icons = window.LucideReact || {};
+
+  /* ============================================================
+   * 1) 팀 및 양식 설정 — PPT "[대교디앤에스]본사 스탭_사업팀 주간 회의" 기준
+   *    - 팀마다 한 장(슬라이드)씩 작성합니다. 제목 = 팀명
+   *    - sections: 표의 [구분] → tasks: [추진업무]
+   *    - 매주 새 주차를 열면 이 구조로 빈 표가 만들어지며,
+   *      화면에서도 누구나 구분/추진업무 행을 추가·삭제할 수 있습니다.
+   *    - 팀 추가: 이 배열에 객체 하나만 추가하면 됩니다. (id 는 영문, 중복 불가)
+   *    ※ 전략팀 외 팀의 구분/추진업무는 '부서별 인원 및 업무현황(2026.11)' 기준 초안입니다.
+   * ============================================================ */
+  const REPORT_TITLE = '[대교디앤에스] 본사 스탭_사업팀 주간 회의';
+
+  const TEAMS = [
+    {
+      id: 'strategy', name: '전략팀',
+      sections: [
+        { name: '전략',   tasks: ['회의체', '경영관리'] },
+        { name: '마케팅', tasks: ['BIS', 'CRM', 'DB'] },
+        { name: '공통',   tasks: ['프로젝트'] },
+      ],
+    },
+    {
+      id: 'devplan', name: '개발기획팀',
+      sections: [
+        { name: '개발사업',  tasks: ['서초 PJ', '평택 PJ', '청평 PJ', '이천 PJ', '시흥 PJ'] },
+        { name: '관리·지원', tasks: ['위더그린', '공사·토지관리', '외부 사업 검토'] },
+      ],
+    },
+    {
+      id: 'fm', name: 'FM사업부',
+      sections: [
+        { name: 'FM운영',     tasks: ['사업장 운영', '수주·계약', '안전·인허가', '정산·손익'] },
+        { name: '성능점검',   tasks: ['성능점검 수행', '영업·고객관리'] },
+      ],
+    },
+    {
+      id: 'pm', name: 'PM사업부',
+      sections: [
+        { name: '자산관리', tasks: ['임대·계약관리', '유동화·가치분석', '리스크관리'] },
+        { name: '사업개발', tasks: ['신사업·투자검토', '외부 사업장 확대'] },
+        { name: '지원',     tasks: ['법무·이슈 지원'] },
+      ],
+    },
+    {
+      id: 'fnb', name: '식음사업부',
+      sections: [
+        { name: 'FS(위탁운영)',   tasks: ['사업장 운영', '신규수주·영업'] },
+        { name: 'FD(식자재유통)', tasks: ['거래처 관리', '신규수주·영업'] },
+        { name: '공통',           tasks: ['사업계획·손익', '인력·채용'] },
+      ],
+    },
+    {
+      id: 'support', name: '경영지원팀',
+      sections: [
+        { name: '인사',     tasks: ['HR 전략·채용', '급여·노무', '복리후생·교육'] },
+        { name: '안전보건', tasks: ['안전보건관리', '위험성평가·점검'] },
+      ],
+    },
+  ];
+  const teamById = (id) => TEAMS.find((t) => t.id === id);
+
+  /* ============================================================
+   * 2) 저장소 — Supabase (assets/meeting-store.js)
+   *    로그인한 직원 모두가 같은 내용을 보고, 저장하면 바로 서버에 기록됩니다.
+   *    데이터 단위: (주차, 팀) 한 건 = 그 팀의 그 주 보고서 한 장
+   * ============================================================ */
+  const Storage = MeetingStore('hq');
+
+  /* ---------------- 유틸 ---------------- */
+  function Icon({ name, ...props }) {
+    const C = Icons[name] || Icons.Circle;
+    return C ? <C aria-hidden="true" {...props} /> : null;
+  }
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  const toKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fromKey = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+  const mondayOf = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+
+  /** 해당 월의 회의 주차(= 그 달에 속한 월요일) 목록 */
+  function mondaysOfMonth(y, m) {
+    const d = new Date(y, m - 1, 1);
+    while (d.getDay() !== 1) d.setDate(d.getDate() + 1);
+    const out = [];
+    while (d.getMonth() === m - 1) { out.push(toKey(d)); d.setDate(d.getDate() + 7); }
+    return out;
+  }
+  function weekInfo(key) {
+    const d = fromKey(key);
+    const y = d.getFullYear(), m = d.getMonth() + 1;
+    const n = mondaysOfMonth(y, m).indexOf(key) + 1;
+    return { y, m, n, label: `${m}월 ${n}주차`, full: `${y}년 ${m}월 ${n}주차`, date: `${y}.${pad(m)}.${pad(d.getDate())}(월)`, short: `${pad(m)}.${pad(d.getDate())}` };
+  }
+  const fmtDT = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const who = (u) => (u ? (u.team ? `${u.name}(${u.team})` : u.name) : '알 수 없음');
+
+  function makeTeamWeek(weekKey, teamId, fromDoc) {
+    const src = fromDoc
+      ? fromDoc.sections.map((s) => ({ name: s.name, tasks: s.tasks.map((t) => t.name) }))
+      : teamById(teamId).sections;
+    return {
+      weekKey, teamId,
+      sections: src.map((s) => ({ id: uid(), name: s.name, tasks: s.tasks.map((name) => ({ id: uid(), name, content: '', note: '', updatedBy: null, updatedAt: null })) })),
+      history: [],
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+
+  /* 동시 수정 처리: 내가 불러온 뒤 다른 사람이 저장했을 때, 표 구성이 같고
+     내가 고친 칸을 그 사람이 건드리지 않았다면 최신 내용 위에 내 변경을 다시 적용합니다. */
+  const docShape = (d) => JSON.stringify(d.sections.map((s) => [s.id, s.name, s.tasks.map((t) => t.id)]));
+  const findItem = (d, id) => d.sections.flatMap((s) => s.tasks).find((t) => t.id === id);
+  function canRebase(mine, fresh, entry) {
+    if (!fresh || docShape(mine) !== docShape(fresh)) return false;
+    const id = entry.taskId || entry.rowId;
+    if (!id) return true;
+    const item = findItem(fresh, id);
+    if (!item) return false;
+    return (entry.changes || []).every((c) => {
+      const cur = c.field === 'path' ? item.path.join(' > ') : (item[c.field] || '');
+      return cur === (c.before || '');
+    });
+  }
+
+  /** 팀 한 장의 작성 현황 */
+  function teamSummary(doc) {
+    if (!doc) return { total: 0, filled: 0, editors: 0, last: null, written: false };
+    const tasks = doc.sections.flatMap((s) => s.tasks);
+    const filled = tasks.filter((t) => t.content.trim()).length;
+    return { total: tasks.length, filled, editors: new Set(doc.history.map((h) => who(h.by))).size, last: doc.history[0] || null, written: filled > 0 };
+  }
+  /** 한 주의 전체 팀 작성 현황 */
+  function weekSummary(teamsMap = {}) {
+    const written = TEAMS.filter((t) => teamSummary(teamsMap[t.id]).written).length;
+    return { written, count: TEAMS.length };
+  }
+
+  /* ---------------- 세부내용 표시 (PPT 서식 재현) ----------------
+   *  일반 줄      → "• 굵은 제목"   ('_' 앞까지 굵게, 뒤는 보통 글씨)
+   *  '-' 로 시작 → "  - 세부 항목" (들여쓰기, 회색)
+   * ------------------------------------------------------------ */
+  function ContentView({ text, compact }) {
+    const lines = (text || '').split('\n').filter((l) => l.trim());
+    if (!lines.length) return <span className="text-slate-300">—</span>;
+    return (
+      <div className={compact ? 'space-y-0.5 text-[13px]' : 'space-y-1 text-sm'}>
+        {lines.map((raw, i) => {
+          const line = raw.trim();
+          if (line.startsWith('-')) {
+            return <div key={i} className="pl-4 leading-relaxed text-slate-600">- {line.replace(/^-\s*/, '')}</div>;
+          }
+          const body = line.replace(/^[•·*]\s*/, '');
+          const cut = body.indexOf('_');
+          return (
+            <div key={i} className="flex gap-1.5 leading-relaxed text-slate-900">
+              <span className="select-none">•</span>
+              <span>
+                {cut > 0
+                  ? <><b className="font-bold">{body.slice(0, cut + 1)}</b><span className="text-slate-700">{body.slice(cut + 1)}</span></>
+                  : <b className="font-bold">{body}</b>}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* ---------------- 공통 UI ---------------- */
+  function Btn({ variant = 'ghost', className = '', ...p }) {
+    const v = {
+      primary: 'bg-navy-700 text-white hover:bg-navy-800',
+      green: 'bg-fairway-600 text-white hover:bg-fairway-700',
+      ghost: 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50',
+      danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    }[variant];
+    return <button {...p} className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${v} ${className}`} />;
+  }
+
+  function Modal({ children, onClose }) {
+    useEffect(() => {
+      const k = (e) => e.key === 'Escape' && onClose && onClose();
+      document.addEventListener('keydown', k);
+      return () => document.removeEventListener('keydown', k);
+    }, [onClose]);
+    return (
+      <div className="fade-in no-print fixed inset-0 z-50 flex items-center justify-center bg-navy-900/50 p-4" onClick={onClose}>
+        <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>{children}</div>
+      </div>
+    );
+  }
+
+  /* ---------------- 수정 이력 패널 ---------------- */
+  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', copy: '지난주 불러오기', import: '기존 파일 반영' };
+  const FIELD_LABEL = { name: '추진업무', content: '세부내용', note: '비고' };
+
+  /** 줄 단위 비교: 바뀐 줄만 +/-로 보여주고, 변경 없는 줄은 '…'로 접습니다. */
+  function diffLines(before = '', after = '') {
+    const a = (before || '').split('\n'), b = (after || '').split('\n');
+    const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+      L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = []; let i = 0, j = 0, same = 0;
+    const flush = () => { if (same) { out.push({ t: ' ', s: `… 변경 없는 ${same}줄` }); same = 0; } };
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { same++; i++; j++; }
+      else if (j < b.length && (i >= a.length || L[i][j + 1] >= L[i + 1][j])) { flush(); out.push({ t: '+', s: b[j++] }); }
+      else { flush(); out.push({ t: '-', s: a[i++] }); }
+    }
+    flush();
+    return out.filter((d) => !(d.t !== ' ' && d.s === '' && before && after));
+  }
+
+  function HistoryPanel({ doc, filterTaskId, onClearFilter, onClose }) {
+    const items = doc.history.filter((h) => !filterTaskId || h.taskId === filterTaskId);
+    const taskName = filterTaskId && doc.history.find((h) => h.taskId === filterTaskId)?.target;
+    return (
+      <div className="fade-in no-print fixed inset-0 z-40 bg-navy-900/30" onClick={onClose}>
+        <aside className="slide-in absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">수정 이력 · {teamById(doc.teamId)?.name}</h2>
+              <p className="text-xs text-slate-500">{weekInfo(doc.weekKey).full} · {items.length}건</p>
+            </div>
+            <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="닫기"><Icon name="X" className="h-5 w-5" /></button>
+          </div>
+          {filterTaskId && (
+            <div className="flex items-center justify-between bg-navy-50 px-5 py-2 text-sm text-navy-700">
+              <span><b>{taskName}</b> 항목만 보는 중</span>
+              <button onClick={onClearFilter} className="font-semibold hover:underline">전체 보기</button>
+            </div>
+          )}
+          <ol className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {items.length === 0 && <li className="py-10 text-center text-sm text-slate-400">아직 수정 이력이 없습니다.</li>}
+            {items.map((h) => (
+              <li key={h.id} className="relative border-l-2 border-slate-200 pl-4">
+                <span className="absolute -left-[5px] top-1.5 h-2 w-2 rounded-full bg-navy-600" />
+                <div className="flex flex-wrap items-center gap-x-2 text-sm">
+                  <b className="text-slate-900">{who(h.by)}</b>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{ACTION_LABEL[h.action] || h.action}</span>
+                  <span className="text-xs text-slate-400">{fmtDT(h.at)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">{h.section ? `${h.section} › ` : ''}{h.target}</div>
+                {h.changes?.map((c, i) => (
+                  <div key={i} className="mt-2 overflow-hidden rounded-lg border border-slate-200 text-xs">
+                    <div className="border-b border-slate-100 bg-slate-50 px-2.5 py-1 font-semibold text-slate-600">{FIELD_LABEL[c.field] || c.field}</div>
+                    {diffLines(c.before, c.after).map((d, j) => (
+                      <div key={j} className={`whitespace-pre-wrap break-words px-2.5 py-0.5 ${d.t === '+' ? 'bg-emerald-50 text-emerald-800' : d.t === '-' ? 'bg-rose-50 text-rose-700 line-through decoration-rose-300' : 'text-slate-400'}`}>
+                        <span className="mr-1.5 select-none font-mono">{d.t === ' ' ? '' : d.t}</span>{d.s || '(비움)'}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ol>
+        </aside>
+      </div>
+    );
+  }
+
+  /* ---------------- 주간 표 (PPT 양식) ---------------- */
+  function TaskRow({ section, task, first, rowSpan, readOnly, editing, onEdit, onCancel, onSave, onDelete, onHistory, onRename }) {
+    const [draft, setDraft] = useState({ name: task.name, content: task.content, note: task.note });
+    const [confirmDel, setConfirmDel] = useState(false);
+    const [nameDraft, setNameDraft] = useState(null); // null = 보기, 문자열 = 추진업무 이름 수정 중
+    useEffect(() => { if (editing) setDraft({ name: task.name, content: task.content, note: task.note }); }, [editing]);
+    const finishRename = () => {
+      if (nameDraft === null) return;
+      const v = nameDraft.trim();
+      setNameDraft(null);
+      if (v && v !== task.name) onRename(v);
+    };
+
+    return (
+      <tr className={`align-top ${editing ? 'bg-amber-50/40' : 'group hover:bg-slate-50/70'}`}>
+        {first && (
+          <td rowSpan={rowSpan} className="border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800">{section.name}</td>
+        )}
+        <td className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800">
+          {editing ? (
+            <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="w-full rounded border border-slate-300 px-2 py-1 text-center text-sm" />
+          ) : readOnly ? (
+            task.name
+          ) : nameDraft !== null ? (
+            /* 추진업무 이름만 바로 수정: Enter 저장 · Esc 취소 · 바깥 클릭 시 저장 */
+            <input autoFocus value={nameDraft} onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); finishRename(); } if (e.key === 'Escape') setNameDraft(null); }}
+              onBlur={finishRename}
+              className="w-full rounded border border-navy-500 px-2 py-1 text-center text-sm font-bold ring-2 ring-navy-100 focus:outline-none" />
+          ) : (
+            <button onClick={() => setNameDraft(task.name)} title="클릭하여 추진업무 이름 수정"
+              className="group/name inline-flex max-w-full items-center justify-center gap-1 rounded px-1.5 py-0.5 hover:bg-navy-50 hover:text-navy-700">
+              <span className="break-keep">{task.name}</span>
+              <Icon name="Pencil" className="no-print h-3 w-3 shrink-0 text-navy-500 opacity-40 group-hover/name:opacity-100" />
+            </button>
+          )}
+        </td>
+        <td className="border border-slate-300 px-3 py-2.5">
+          {editing ? (
+            <div>
+              <textarea autoFocus rows={Math.max(4, draft.content.split('\n').length + 1)} value={draft.content}
+                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                placeholder={'핵심 업무 제목_ 간단한 설명\n- 세부 항목\n- 세부 항목'}
+                className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
+              <p className="mt-1 text-[11px] text-slate-400">한 줄 = 굵은 항목(• ) · 줄 앞에 <b>-</b> 를 붙이면 세부 항목 · <b>_</b> 앞까지 굵게 표시</p>
+            </div>
+          ) : (
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1"><ContentView text={task.content} /></div>
+              {!readOnly && (
+                <div className="no-print flex shrink-0 gap-0.5 transition md:opacity-0 md:group-hover:opacity-100">
+                  <button onClick={onEdit} title="수정" className="rounded p-1.5 text-slate-400 hover:bg-navy-50 hover:text-navy-700"><Icon name="Pencil" className="h-4 w-4" /></button>
+                  <button onClick={() => setConfirmDel(true)} title="행 삭제" className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="Trash2" className="h-4 w-4" /></button>
+                </div>
+              )}
+            </div>
+          )}
+          {!editing && !readOnly && task.updatedBy && (
+            <button onClick={onHistory} className="no-print mt-1.5 inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-navy-600">
+              <Icon name="History" className="h-3 w-3" /> 최종 수정 {who(task.updatedBy)} · {fmtDT(task.updatedAt)}
+            </button>
+          )}
+          {confirmDel && (
+            <div className="no-print mt-2 flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              '{task.name}' 행을 삭제할까요? (이력에 내용이 남습니다)
+              <Btn variant="danger" className="ml-auto !py-1" onClick={() => { setConfirmDel(false); onDelete(); }}>삭제</Btn>
+              <Btn className="!py-1" onClick={() => setConfirmDel(false)}>취소</Btn>
+            </div>
+          )}
+          {editing && (
+            <div className="mt-2 flex justify-end gap-2">
+              <Btn onClick={onCancel}>취소</Btn>
+              <Btn variant="primary" onClick={() => onSave(draft)}><Icon name="Save" className="h-4 w-4" /> 저장</Btn>
+            </div>
+          )}
+        </td>
+        <td className="border border-slate-300 px-2 py-2.5 text-sm text-slate-700">
+          {editing
+            ? <textarea rows={3} value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} className="w-full resize-y rounded border border-slate-300 px-2 py-1 text-sm" />
+            : <span className="whitespace-pre-wrap">{task.note}</span>}
+        </td>
+      </tr>
+    );
+  }
+
+  function WeekSheet({ doc, readOnly, compact, editingId, setEditingId, actions }) {
+    const [newSection, setNewSection] = useState(null);
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] border-collapse">
+          <colgroup><col className="w-[10%]" /><col className="w-[12%]" /><col /><col className="w-[12%]" /></colgroup>
+          <thead>
+            <tr className="bg-sheet-head text-white">
+              {['구분', '추진업무', '세부내용', '비고'].map((h) => (
+                <th key={h} className={`border border-sheet-head font-bold ${compact ? 'py-1.5 text-sm' : 'py-2'}`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {doc.sections.map((s) => (
+              <React.Fragment key={s.id}>
+                {s.tasks.length === 0 && (
+                  <tr><td className="border border-slate-300 bg-slate-100 px-2 py-3 text-center font-bold">{s.name}</td><td colSpan={3} className="border border-slate-300 px-3 py-3 text-sm text-slate-400">추진업무가 없습니다.</td></tr>
+                )}
+                {s.tasks.map((t, i) => (
+                  <TaskRow key={t.id} section={s} task={t} first={i === 0} rowSpan={s.tasks.length + (readOnly ? 0 : 1)}
+                    readOnly={readOnly} editing={editingId === t.id}
+                    onEdit={() => setEditingId(t.id)} onCancel={() => setEditingId(null)}
+                    onSave={(d) => actions.saveTask(s, t, d)} onDelete={() => actions.deleteTask(s, t)}
+                    onHistory={() => actions.openHistory(t.id)}
+                    onRename={(name) => actions.renameTask(s, t, name)} />
+                ))}
+                {!readOnly && s.tasks.length > 0 && (
+                  <tr className="no-print">
+                    <td colSpan={3} className="border border-slate-300 px-2 py-1">
+                      <button onClick={() => actions.addTask(s)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-100 hover:text-navy-700">
+                        <Icon name="Plus" className="h-3.5 w-3.5" /> {s.name} 추진업무 추가
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+        {!readOnly && (
+          <div className="no-print mt-3">
+            {newSection === null ? (
+              <button onClick={() => setNewSection('')} className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm font-semibold text-slate-500 hover:border-navy-500 hover:text-navy-700">
+                <Icon name="Plus" className="h-4 w-4" /> 구분(파트) 추가
+              </button>
+            ) : (
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (newSection.trim()) { actions.addSection(newSection.trim()); setNewSection(null); } }}>
+                <input autoFocus value={newSection} onChange={(e) => setNewSection(e.target.value)} placeholder="구분 이름 (예: 재무)" className="h-9 rounded-lg border border-slate-300 px-3 text-sm" />
+                <Btn variant="primary" type="submit">추가</Btn>
+                <Btn type="button" onClick={() => setNewSection(null)}>취소</Btn>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------- 팀 탭 ---------------- */
+  function TeamTabs({ teamId, setTeamId, teamsMap, myTeamId }) {
+    const ws = weekSummary(teamsMap);
+    return (
+      <div className="no-print -mx-4 mb-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <div className="flex w-max gap-1.5 rounded-xl bg-white p-1.5 ring-1 ring-slate-200">
+          <button onClick={() => setTeamId('all')}
+            className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${teamId === 'all' ? 'bg-navy-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+            전체 팀 <span className={`ml-1 text-xs ${teamId === 'all' ? 'text-navy-100' : 'text-slate-400'}`}>{ws.written}/{ws.count}</span>
+          </button>
+          <span className="mx-0.5 w-px bg-slate-200" />
+          {TEAMS.map((t) => {
+            const sm = teamSummary(teamsMap?.[t.id]);
+            const active = teamId === t.id;
+            return (
+              <button key={t.id} onClick={() => setTeamId(t.id)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${active ? 'bg-navy-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${sm.written ? (active ? 'bg-emerald-300' : 'bg-fairway-500') : (active ? 'bg-white/40' : 'bg-slate-300')}`} />
+                {t.name}
+                {t.id === myTeamId && <span className={`rounded px-1 text-[10px] ${active ? 'bg-white/20' : 'bg-navy-50 text-navy-600'}`}>내 팀</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 사이드바: 연 · 월 · 주 선택 ---------------- */
+  function PeriodNav({ year, month, weekKey, yearDocs, onYear, onMonth, onWeek, todayKey }) {
+    const weeks = mondaysOfMonth(year, month);
+    const monthHasData = (m) => mondaysOfMonth(year, m).some((k) => weekSummary(yearDocs[k]).written > 0);
+    return (
+      <nav className="space-y-5">
+        <div className="flex items-center justify-between rounded-xl bg-white p-1.5 ring-1 ring-slate-200">
+          <button onClick={() => onYear(year - 1)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="이전 연도"><Icon name="ChevronLeft" className="h-4 w-4" /></button>
+          <span className="text-base font-bold text-navy-800">{year}년</span>
+          <button onClick={() => onYear(year + 1)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="다음 연도"><Icon name="ChevronRight" className="h-4 w-4" /></button>
+        </div>
+
+        <div>
+          <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">월</h3>
+          <div className="grid grid-cols-6 gap-1.5 lg:grid-cols-4">
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+              <button key={m} onClick={() => onMonth(m)}
+                className={`relative rounded-lg py-2 text-sm font-semibold transition ${m === month ? 'bg-navy-700 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
+                {m}월
+                {monthHasData(m) && <span className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${m === month ? 'bg-emerald-300' : 'bg-fairway-500'}`} />}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">주차 (회의일) · 작성 팀</h3>
+          <ul className="space-y-1.5">
+            {weeks.map((k) => {
+              const info = weekInfo(k);
+              const ws = weekSummary(yearDocs[k]);
+              const active = k === weekKey;
+              return (
+                <li key={k}>
+                  <button onClick={() => onWeek(k)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${active ? 'bg-navy-700 text-white shadow' : 'bg-white ring-1 ring-slate-200 hover:bg-slate-50'}`}>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-1.5 text-sm font-bold">
+                        {info.n}주차
+                        {k === todayKey && <span className={`rounded px-1.5 text-[10px] font-semibold ${active ? 'bg-white/20' : 'bg-fairway-50 text-fairway-700'}`}>이번 주</span>}
+                      </div>
+                      <div className={`text-xs ${active ? 'text-navy-100' : 'text-slate-400'}`}>{info.date}</div>
+                    </div>
+                    <span className={`text-xs font-semibold ${active ? 'text-white' : ws.written === ws.count ? 'text-fairway-600' : 'text-slate-400'}`}>
+                      {ws.written ? `${ws.written}/${ws.count}팀` : '미작성'}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </nav>
+    );
+  }
+
+  /* ---------------- 팀 작성 현황 칩 ---------------- */
+  function TeamChips({ teamsMap, onOpen }) {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {TEAMS.map((t) => {
+          const sm = teamSummary(teamsMap?.[t.id]);
+          return (
+            <button key={t.id} onClick={() => onOpen(t.id)} title={sm.last ? `최종 수정 ${who(sm.last.by)} ${fmtDT(sm.last.at)}` : '미작성'}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${sm.written ? 'bg-fairway-50 text-fairway-700 ring-fairway-100' : 'bg-slate-50 text-slate-400 ring-slate-200'}`}>
+              <Icon name={sm.written ? 'CheckCircle2' : 'Circle'} className="h-3 w-3" /> {t.name}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* ---------------- 월간 · 연간 보기 ---------------- */
+  function MonthView({ year, month, teamId, yearDocs, onOpen }) {
+    const weeks = mondaysOfMonth(year, month);
+    const team = teamById(teamId);
+    return (
+      <div className="space-y-5">
+        {weeks.map((k) => {
+          const info = weekInfo(k);
+          const doc = team && yearDocs[k]?.[team.id];
+          const sm = teamSummary(doc);
+          return (
+            <section key={k} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-navy-800">{info.label} <span className="ml-1 text-sm font-medium text-slate-400">{info.date}</span></h3>
+                  {team && sm.last && <p className="text-xs text-slate-400">{team.name} · 작성 {sm.filled}/{sm.total} · 최종 수정 {who(sm.last.by)} {fmtDT(sm.last.at)}</p>}
+                </div>
+                {team && <Btn onClick={() => onOpen(k, team.id)}><Icon name="Pencil" className="h-4 w-4" /> 이 주 작성·수정</Btn>}
+              </div>
+              {!team && <TeamChips teamsMap={yearDocs[k]} onOpen={(tid) => onOpen(k, tid)} />}
+              {team && (sm.written
+                ? <WeekSheet doc={doc} readOnly compact />
+                : <div className="rounded-lg bg-slate-50 py-8 text-center text-sm text-slate-400">{team.name} — 아직 작성된 내용이 없습니다.</div>)}
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function YearView({ year, yearDocs, onOpen, todayKey }) {
+    return (
+      <div>
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-white px-4 py-3 text-xs text-slate-500 ring-1 ring-slate-200">
+          <span className="font-semibold text-slate-700">칸 순서</span>
+          {TEAMS.map((t, i) => <span key={t.id}>{i + 1}. {t.name}</span>)}
+          <span className="ml-auto inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-fairway-500" /> 작성</span>
+          <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-slate-200" /> 미작성</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => {
+            const weeks = mondaysOfMonth(year, m);
+            const total = weeks.length * TEAMS.length;
+            const done = weeks.reduce((n, k) => n + weekSummary(yearDocs[k]).written, 0);
+            return (
+              <section key={m} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="font-bold text-navy-800">{m}월</h3>
+                  <span className="text-xs text-slate-400">작성률 {total ? Math.round((done / total) * 100) : 0}%</span>
+                </div>
+                <ul className="space-y-1.5">
+                  {weeks.map((k) => {
+                    const ws = weekSummary(yearDocs[k]);
+                    return (
+                      <li key={k} className="flex items-center gap-2">
+                        <button onClick={() => onOpen(k, 'all')} className={`w-12 text-left text-sm font-semibold hover:underline ${k === todayKey ? 'text-fairway-600' : 'text-slate-700'}`}>{weekInfo(k).n}주차</button>
+                        <span className="w-10 text-xs text-slate-400">{weekInfo(k).short}</span>
+                        <span className="flex flex-1 gap-1">
+                          {TEAMS.map((t) => (
+                            <button key={t.id} onClick={() => onOpen(k, t.id)} title={t.name}
+                              className={`h-4 flex-1 rounded-sm transition hover:ring-2 hover:ring-navy-200 ${teamSummary(yearDocs[k]?.[t.id]).written ? 'bg-fairway-500' : 'bg-slate-200'}`} />
+                          ))}
+                        </span>
+                        <span className="w-9 text-right text-xs text-slate-500">{ws.written}/{ws.count}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- 전체 팀 모아보기 (회의용) ---------------- */
+  function AllTeamsView({ weekKey, teamsMap, onOpenTeam }) {
+    const info = weekInfo(weekKey);
+    return (
+      <div className="space-y-5">
+        {TEAMS.map((t) => {
+          const doc = teamsMap?.[t.id];
+          const sm = teamSummary(doc);
+          return (
+            <section key={t.id} className="print-area print-page rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-fairway-600">{REPORT_TITLE} · {info.full}</p>
+                  <h2 className="mt-1 text-xl font-bold text-slate-900">{t.name}</h2>
+                  <p className="no-print text-xs text-slate-400">{sm.last ? `작성 ${sm.filled}/${sm.total} · 최종 수정 ${who(sm.last.by)} ${fmtDT(sm.last.at)}` : '미작성'}</p>
+                </div>
+                <Btn className="no-print" onClick={() => onOpenTeam(t.id)}><Icon name="Pencil" className="h-4 w-4" /> {sm.written ? '수정하기' : '작성하기'}</Btn>
+              </div>
+              {sm.written
+                ? <WeekSheet doc={doc} readOnly compact />
+                : <div className="rounded-lg bg-slate-50 py-6 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</div>}
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* ---------------- App ---------------- */
+  function App({ user }) {
+    const todayKey = toKey(mondayOf(new Date()));
+    const init = weekInfo(todayKey);
+    const [year, setYear] = useState(init.y);
+    const [month, setMonth] = useState(init.m);
+    const [weekKey, setWeekKey] = useState(todayKey);
+    const [teamId, setTeamId] = useState(teamById(user?.teamId) ? user.teamId : TEAMS[0].id);
+    const [view, setView] = useState('week');
+    const [doc, setDoc] = useState(null);
+    const [prevDoc, setPrevDoc] = useState(null);
+    const [yearDocs, setYearDocs] = useState({});
+    const [editingId, setEditingId] = useState(null);
+    const [history, setHistory] = useState(null); // null | { taskId }
+    const [toast, setToast] = useState('');
+
+    const editingRef = useRef(null);
+    editingRef.current = editingId;
+    const reloadYear = useCallback(async () => {
+      try { setYearDocs(await Storage.listYear(year)); } catch (e) { setToast(e.message); }
+    }, [year]);
+
+    useEffect(() => { reloadYear(); }, [reloadYear]);
+    const loadDoc = useCallback(async () => {
+      if (teamId === 'all') return { doc: null, prev: null };
+      // 새 주차는 그 팀이(가) 가장 최근에 쓴 표 구성을 이어받습니다.
+      const existing = await Storage.getDoc(weekKey, teamId);
+      return {
+        doc: existing || makeTeamWeek(weekKey, teamId, await Storage.getLatestBefore(weekKey, teamId)),
+        prev: await Storage.getDoc(toKey(addDays(fromKey(weekKey), -7)), teamId),
+      };
+    }, [weekKey, teamId]);
+    const refresh = useCallback(async () => {
+      try { const r = await loadDoc(); setDoc(r.doc); setPrevDoc(r.prev); } catch (e) { setToast(e.message); }
+    }, [loadDoc]);
+    useEffect(() => {
+      let alive = true;
+      setEditingId(null); setDoc(null); setPrevDoc(null);
+      loadDoc().then((r) => { if (alive) { setDoc(r.doc); setPrevDoc(r.prev); } }).catch((e) => { if (alive) setToast(e.message); });
+      return () => { alive = false; };
+    }, [loadDoc]);
+    // 다른 창에 다녀오면 다른 사람이 고친 내용을 다시 불러옵니다 (내가 수정 중일 때는 그대로 둠).
+    useEffect(() => {
+      const onFocus = () => { if (!editingRef.current) { refresh(); reloadYear(); } };
+      window.addEventListener('focus', onFocus);
+      return () => window.removeEventListener('focus', onFocus);
+    }, [refresh, reloadYear]);
+    useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t); }, [toast]);
+
+    const open = (k, tid) => { const i = weekInfo(k); setYear(i.y); setMonth(i.m); setWeekKey(k); if (tid) setTeamId(tid); setView('week'); };
+    const goMonth = (m) => { setMonth(m); const ws = mondaysOfMonth(year, m); setWeekKey(ws.includes(todayKey) ? todayKey : ws[0]); };
+    const goYear = (y) => { setYear(y); setWeekKey(mondaysOfMonth(y, month)[0]); };
+
+    /** 모든 변경은 여기를 거쳐 저장되고, 이력이 함께 기록됩니다. */
+    async function commit(mutator, entry) {
+      const build = (base) => {
+        const n = JSON.parse(JSON.stringify(base));
+        mutator(n);
+        n.history.unshift({ id: uid(), at: new Date().toISOString(), by: by(), ...entry });
+        return n;
+      };
+      let next = build(doc);
+      try {
+        next._version = await Storage.saveDoc(weekKey, teamId, next);
+      } catch (e) {
+        if (!(e instanceof MeetingConflict)) { setToast(e.message); return false; }
+        // 다른 사람이 먼저 저장함 → 최신 내용에 내 변경을 다시 적용해서 한 번 더 저장
+        try {
+          const fresh = await Storage.getDoc(weekKey, teamId);
+          if (!canRebase(doc, fresh, entry)) throw e;
+          next = build(fresh);
+          next._version = await Storage.saveDoc(weekKey, teamId, next);
+        } catch (e2) {
+          setToast(e2 instanceof MeetingConflict
+            ? '다른 분이 같은 부분을 먼저 고쳤습니다. 최신 내용을 다시 불러왔으니 확인 후 다시 수정해 주세요.'
+            : e2.message);
+          setEditingId(null);
+          await refresh();
+          return false;
+        }
+      }
+      setDoc(next);
+      reloadYear();
+      return true;
+    }
+    const by = () => ({ name: user.name, team: user.team });
+
+    const actions = {
+      saveTask: async (s, t, d) => {
+        const changes = ['name', 'content', 'note']
+          .filter((f) => (d[f] || '').trim() !== (t[f] || '').trim())
+          .map((f) => ({ field: f, before: t[f], after: d[f].trim() }));
+        if (!changes.length) { setEditingId(null); return; }
+        const ok = await commit((n) => {
+          const tt = n.sections.find((x) => x.id === s.id).tasks.find((x) => x.id === t.id);
+          changes.forEach((c) => { tt[c.field] = c.after; });
+          tt.updatedBy = by(); tt.updatedAt = new Date().toISOString();
+        }, { action: 'edit', section: s.name, target: d.name.trim() || t.name, taskId: t.id, changes });
+        if (ok) { setEditingId(null); setToast('저장되었습니다.'); }
+      },
+      addTask: async (s) => {
+        const id = uid();
+        const ok = await commit((n) => {
+          n.sections.find((x) => x.id === s.id).tasks.push({ id, name: '새 업무', content: '', note: '', updatedBy: by(), updatedAt: new Date().toISOString() });
+        }, { action: 'add', section: s.name, target: '새 업무', taskId: id, changes: [] });
+        if (ok) setEditingId(id);
+      },
+      deleteTask: (s, t) => commit((n) => {
+        const sec = n.sections.find((x) => x.id === s.id);
+        sec.tasks = sec.tasks.filter((x) => x.id !== t.id);
+      }, { action: 'delete', section: s.name, target: t.name, taskId: t.id, changes: t.content ? [{ field: 'content', before: t.content, after: '' }] : [] }),
+      addSection: (name) => commit((n) => {
+        n.sections.push({ id: uid(), name, tasks: [{ id: uid(), name: '추진업무', content: '', note: '', updatedBy: null, updatedAt: null }] });
+      }, { action: 'addSection', target: name, changes: [] }),
+      renameTask: async (s, t, name) => {
+        const ok = await commit((n) => {
+          const tt = n.sections.find((x) => x.id === s.id).tasks.find((x) => x.id === t.id);
+          tt.name = name; tt.updatedBy = by(); tt.updatedAt = new Date().toISOString();
+        }, { action: 'edit', section: s.name, target: name, taskId: t.id, changes: [{ field: 'name', before: t.name, after: name }] });
+        if (ok) setToast(`추진업무 이름을 '${name}'(으)로 바꿨습니다. 다음 주부터도 이 이름으로 시작합니다.`);
+      },
+      openHistory: (taskId) => setHistory({ taskId }),
+    };
+
+    const copyPrev = async () => {
+      if (!prevDoc) return;
+      const ok = await commit((n) => {
+        const fresh = makeTeamWeek(weekKey, teamId, prevDoc);
+        fresh.sections.forEach((s, si) => s.tasks.forEach((t, ti) => {
+          const src = prevDoc.sections[si].tasks[ti];
+          t.content = src.content; t.note = src.note; t.updatedBy = by(); t.updatedAt = new Date().toISOString();
+        }));
+        n.sections = fresh.sections;
+      }, { action: 'copy', target: `${weekInfo(prevDoc.weekKey).label} 내용`, changes: [] });
+      if (ok) setToast('지난주 내용을 불러왔습니다. 이번 주에 맞게 수정해 주세요.');
+    };
+
+    const exportJson = async () => {
+      const blob = new Blob([JSON.stringify(await Storage.listAll(), null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `주간회의_백업_${toKey(new Date())}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    const team = teamById(teamId);
+    const sm = teamSummary(doc);
+    const info = weekInfo(weekKey);
+    const teamsMap = yearDocs[weekKey] || {};
+
+    return (
+      <div className="min-h-screen">
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+          <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+            <a href="./index.html" className="flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="AX Portal로 돌아가기">
+              <Icon name="ArrowLeft" className="h-4 w-4" />
+              <img src="./assets/daekyo-ds-logo.png" alt="대교디앤에스" className="h-8 w-auto" />
+            </a>
+            <span className="h-5 w-px bg-slate-200" />
+            <h1 className="truncate text-sm font-bold text-navy-800 sm:text-base">본사 스탭_사업팀 주간 회의</h1>
+            <div className="ml-auto flex items-center gap-2">
+              <a href="./account.html" title="내 정보 · 비밀번호 변경" className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 hover:bg-slate-100">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-xs font-semibold text-white">{user.name.slice(-2)}</span>
+                <span className="text-left leading-tight">
+                  <span className="block text-sm font-semibold text-slate-800">{user.name}</span>
+                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}</span>
+                </span>
+              </a>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:px-8">
+          <aside className="no-print lg:sticky lg:top-24 lg:h-fit lg:w-64 lg:shrink-0">
+            <PeriodNav year={year} month={month} weekKey={weekKey} yearDocs={yearDocs} todayKey={todayKey}
+              onYear={goYear} onMonth={goMonth} onWeek={(k) => { setWeekKey(k); setView('week'); }} />
+            <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
+              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 다른 창에 다녀오면 최신 내용으로 바뀝니다.
+              <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
+                <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
+              </button>
+            </div>
+          </aside>
+
+          <main className="min-w-0 flex-1">
+            <div className="no-print mb-3 inline-flex rounded-xl bg-slate-100 p-1">
+              {[['week', '주간 작성', 'Pencil'], ['month', '월간 모아보기', 'CalendarDays'], ['year', '연간 현황', 'LayoutGrid']].map(([id, label, ic]) => (
+                <button key={id} onClick={() => setView(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${view === id ? 'bg-white text-navy-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                  <Icon name={ic} className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
+
+            {view !== 'year' && <TeamTabs teamId={teamId} setTeamId={setTeamId} teamsMap={teamsMap} myTeamId={user?.teamId} />}
+
+            {view === 'week' && teamId === 'all' && (
+              <>
+                <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-slate-500"><b className="text-slate-800">{info.full}</b> · 회의일 {info.date} · 팀별 보고서를 한 번에 봅니다.</p>
+                  <Btn onClick={() => window.print()}><Icon name="Printer" className="h-4 w-4" /> 전체 팀 인쇄</Btn>
+                </div>
+                <AllTeamsView weekKey={weekKey} teamsMap={teamsMap} onOpenTeam={setTeamId} />
+              </>
+            )}
+
+            {view === 'week' && team && doc && doc.teamId === teamId && (
+              <div className="print-area rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-fairway-600">{REPORT_TITLE}</p>
+                    <h2 className="mt-1 text-2xl font-bold text-slate-900">{team.name}</h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {info.full} · 회의일 {info.date}
+                      <span className="no-print"> · 작성 {sm.filled}/{sm.total}{sm.editors ? ` · 참여 ${sm.editors}명` : ''}</span>
+                    </p>
+                  </div>
+                  <div className="no-print flex flex-wrap gap-2">
+                    {sm.filled === 0 && prevDoc && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 내용 불러오기</Btn>}
+                    <Btn onClick={() => setHistory({ taskId: null })}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>
+                    <Btn onClick={() => window.print()}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
+                  </div>
+                </div>
+                {sm.last && (
+                  <p className="no-print mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>
+                )}
+                <WeekSheet doc={doc} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+              </div>
+            )}
+
+            {view === 'week' && teamId !== 'all' && !doc && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">불러오는 중...</div>}
+
+            {view === 'month' && <MonthView year={year} month={month} teamId={teamId} yearDocs={yearDocs} onOpen={open} />}
+            {view === 'year' && <YearView year={year} yearDocs={yearDocs} onOpen={open} todayKey={todayKey} />}
+          </main>
+        </div>
+
+        {history && doc && (
+          <HistoryPanel doc={doc} filterTaskId={history.taskId} onClearFilter={() => setHistory({ taskId: null })} onClose={() => setHistory(null)} />
+        )}
+        {toast && (
+          <div className="fade-in no-print fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-navy-800 px-4 py-3 text-sm font-medium text-white shadow-lg">
+            <Icon name="CheckCircle2" className="h-4 w-4 text-emerald-300" /> {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  (async () => {
+    const p = await AXAuth.requireLogin();   // 로그인 안 했으면 로그인 화면으로 이동
+    if (!p) return;
+    const team = TEAMS.find((t) => t.name === p.team);
+    const user = { name: p.name || p.login_id, teamId: team ? team.id : null, team: p.team || '' };
+    ReactDOM.createRoot(document.getElementById('root')).render(<App user={user} />);
+  })();
+  </script>
+</body>
+</html>
