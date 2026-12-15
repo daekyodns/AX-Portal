@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>관리자 · 대교디앤에스 AX Portal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" href="./assets/auth.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./assets/auth.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./index.html" aria-label="AX Portal 홈">
+        <img src="./assets/daekyo-ds-logo.png" alt="대교디앤에스" />
+        <span class="divider"></span><span class="label">AX PORTAL</span>
+      </a>
+      <span class="spacer"></span>
+      <span class="who" id="who"></span>
+      <a class="btn btn-ghost btn-sm" href="./account.html">내 정보</a>
+      <a class="btn btn-ghost btn-sm" href="./index.html">포털로</a>
+      <button class="btn btn-ghost btn-sm" id="logout" type="button">로그아웃</button>
+    </div>
+  </header>
+
+  <div class="loading" id="loading">불러오는 중...</div>
+
+  <main class="center" id="denied" hidden>
+    <div class="card" style="text-align:center">
+      <h1>관리자만 볼 수 있습니다</h1>
+      <p class="sub">관리자 계정으로 다시 로그인해 주세요.</p>
+      <button class="btn btn-primary btn-block" id="relogin" type="button">다른 계정으로 로그인</button>
+    </div>
+  </main>
+
+  <main class="page" id="main" hidden>
+    <div class="page-head">
+      <div>
+        <h1>관리자 페이지</h1>
+        <p>모든 회원의 가입·로그인 내역을 보고, 회원 계정을 만들 수 있습니다.</p>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="refresh" type="button">새로고침</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">전체 회원</div><div class="v" id="s-total">-</div></div>
+      <div class="stat"><div class="k">오늘 로그인한 회원</div><div class="v" id="s-today">-</div></div>
+      <div class="stat"><div class="k">최근 7일 신규 가입</div><div class="v" id="s-new">-</div></div>
+      <div class="stat"><div class="k">관리자가 만든 계정</div><div class="v" id="s-byadmin">-</div></div>
+    </div>
+
+    <section class="panel">
+      <h2>회원 계정 만들기</h2>
+      <div class="alert" id="create-alert" role="alert"></div>
+      <form class="form-row" id="create-form" novalidate autocomplete="off">
+        <div class="field"><label for="c-id">아이디</label><input class="input" id="c-id" autocapitalize="off" spellcheck="false" placeholder="영문·숫자 3~30자" /></div>
+        <div class="field"><label for="c-name">이름</label><input class="input" id="c-name" /></div>
+        <div class="field"><label for="c-team">소속</label><select class="select" id="c-team"><option value="">선택</option></select></div>
+        <div class="field"><label for="c-pw">처음 비밀번호</label><input class="input" id="c-pw" type="text" placeholder="6자 이상" autocomplete="off" /></div>
+        <button class="btn btn-primary" id="c-submit" type="submit">계정 만들기</button>
+      </form>
+      <p class="muted" style="margin:10px 0 0;font-size:13px">처음 비밀번호를 회원에게 알려 주세요. 회원은 로그인 후 [내 정보]에서 직접 바꿀 수 있습니다.</p>
+    </section>
+
+    <section class="panel">
+      <h2>회원 목록 <span class="muted" id="count" style="font-weight:400;font-size:13px"></span></h2>
+      <div class="toolbar">
+        <input class="input" id="q" type="search" placeholder="아이디·이름 검색" />
+        <select class="select" id="f-team"><option value="">전체 소속</option></select>
+        <button class="btn btn-ghost btn-sm" id="csv" type="button" style="height:38px">엑셀(CSV) 내려받기</button>
+      </div>
+      <div class="table-wrap">
+        <table class="list">
+          <thead>
+            <tr>
+              <th>아이디</th><th>이름</th><th>소속</th><th>권한</th><th>가입 방식</th>
+              <th>가입일</th><th>최근 로그인</th><th>로그인 횟수</th><th>비밀번호 변경</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 id="log-title">최근 로그인 기록 (전체)</h2>
+      <div class="toolbar"><button class="btn btn-ghost btn-sm" id="log-all" type="button" hidden>전체 기록 보기</button></div>
+      <div class="table-wrap">
+        <table class="list">
+          <thead><tr><th>시각</th><th>아이디</th><th>이름</th><th>소속</th><th>접속 환경</th></tr></thead>
+          <tbody id="logs"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const fmt = AXAuth.fmt;
+    const db = AXAuth.client;
+    let me = null, members = [], logs = [], selected = null;
+
+    // 사용자가 입력한 글자를 표에 넣을 때는 항상 글자로만 넣는다 (HTML로 해석하지 않음)
+    function tr(cells, onClick) {
+      const row = document.createElement('tr');
+      cells.forEach((c) => {
+        const td = document.createElement('td');
+        if (c instanceof Node) td.append(c); else td.textContent = c == null ? '' : String(c);
+        row.append(td);
+      });
+      if (onClick) row.addEventListener('click', onClick);
+      return row;
+    }
+    function badge(text, cls) { const s = document.createElement('span'); s.className = `badge ${cls}`; s.textContent = text; return s; }
+    function emptyRow(tbody, cols, msg) {
+      const r = document.createElement('tr'); const td = document.createElement('td');
+      td.colSpan = cols; td.className = 'empty'; td.textContent = msg; r.append(td); tbody.append(r);
+    }
+
+    function browserName(ua) {
+      if (!ua) return '-';
+      const os = /Windows/.test(ua) ? 'Windows' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'Mac' : '기타';
+      const br = /Edg\//.test(ua) ? 'Edge' : /Whale/.test(ua) ? 'Whale' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox/.test(ua) ? 'Firefox' : '브라우저';
+      return `${os} · ${br}`;
+    }
+
+    async function load() {
+      const [p, l] = await Promise.all([
+        db.from('profiles').select('*').order('created_at', { ascending: false }),
+        db.from('login_logs').select('*').order('at', { ascending: false }).limit(2000),
+      ]);
+      if (p.error || l.error) { alert(AXAuth.explain(p.error || l.error)); return; }
+      members = p.data; logs = l.data;
+      renderStats(); renderMembers(); renderLogs();
+    }
+
+    function renderStats() {
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const week = Date.now() - 7 * 86400000;
+      $('#s-total').textContent = members.length;
+      $('#s-today').textContent = new Set(logs.filter((x) => new Date(x.at) >= today).map((x) => x.user_id)).size;
+      $('#s-new').textContent = members.filter((m) => new Date(m.created_at).getTime() >= week).length;
+      $('#s-byadmin').textContent = members.filter((m) => m.created_by).length;
+    }
+
+    function filtered() {
+      const q = $('#q').value.trim().toLowerCase(), team = $('#f-team').value;
+      return members.filter((m) => (!team || m.team === team) && (!q || m.login_id.includes(q) || m.name.toLowerCase().includes(q)));
+    }
+
+    function renderMembers() {
+      const body = $('#rows'); body.innerHTML = '';
+      const list = filtered();
+      $('#count').textContent = `${list.length}명`;
+      const counts = logs.reduce((a, x) => ((a[x.user_id] = (a[x.user_id] || 0) + 1), a), {});
+      if (!list.length) return emptyRow(body, 9, '조건에 맞는 회원이 없습니다.');
+      list.forEach((m) => {
+        const row = tr([
+          m.login_id, m.name || '-', m.team || '-',
+          badge(m.role === 'admin' ? '관리자' : '회원', m.role),
+          m.created_by ? badge('관리자 생성', 'by-admin') : badge('본인 가입', 'self'),
+          fmt(m.created_at), fmt(m.last_login_at), `${counts[m.id] || 0}회`,
+          m.password_changed_at ? fmt(m.password_changed_at) : '변경 안 함',
+        ], () => { selected = selected === m.id ? null : m.id; renderMembers(); renderLogs(); });
+        if (selected === m.id) row.classList.add('selected');
+        body.append(row);
+      });
+    }
+
+    function renderLogs() {
+      const byId = Object.fromEntries(members.map((m) => [m.id, m]));
+      const body = $('#logs'); body.innerHTML = '';
+      const sel = selected && byId[selected];
+      $('#log-title').textContent = sel ? `${sel.name || sel.login_id}(${sel.login_id}) 님의 로그인 기록` : '최근 로그인 기록 (전체)';
+      $('#log-all').hidden = !sel;
+      const list = (sel ? logs.filter((x) => x.user_id === selected) : logs).slice(0, 200);
+      if (!list.length) return emptyRow(body, 5, '로그인 기록이 없습니다.');
+      list.forEach((x) => {
+        const m = byId[x.user_id] || {};
+        body.append(tr([fmt(x.at), m.login_id || '-', m.name || '-', m.team || '-', browserName(x.user_agent)]));
+      });
+    }
+
+    function downloadCsv() {
+      const counts = logs.reduce((a, x) => ((a[x.user_id] = (a[x.user_id] || 0) + 1), a), {});
+      const head = ['아이디', '이름', '소속', '권한', '가입 방식', '가입일', '최근 로그인', '로그인 횟수', '비밀번호 변경'];
+      const lines = filtered().map((m) => [
+        m.login_id, m.name, m.team, m.role === 'admin' ? '관리자' : '회원', m.created_by ? '관리자 생성' : '본인 가입',
+        fmt(m.created_at), fmt(m.last_login_at), counts[m.id] || 0, m.password_changed_at ? fmt(m.password_changed_at) : '',
+      ]);
+      const csv = [head, ...lines].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = `AX포털_회원목록_${fmt(new Date().toISOString(), false).replace(/\./g, '')}.csv`;
+      a.click(); URL.revokeObjectURL(a.href);
+    }
+
+    (async () => {
+      const p = await AXAuth.requireLogin();
+      if (!p) return;
+      me = p;
+      $('#loading').hidden = true;
+      if (p.role !== 'admin') { $('#denied').hidden = false; return; }
+      $('#who').innerHTML = ''; const b = document.createElement('b'); b.textContent = p.name || p.login_id;
+      $('#who').append(b, ' 관리자');
+      AXAuth.TEAMS.forEach((t) => { $('#c-team').append(new Option(t, t)); $('#f-team').append(new Option(t, t)); });
+      $('#main').hidden = false;
+      await load();
+    })();
+
+    $('#logout').addEventListener('click', async () => { await AXAuth.signOut(); location.replace('./login.html'); });
+    $('#relogin').addEventListener('click', async () => { await AXAuth.signOut(); location.replace('./login.html?next=admin.html'); });
+    $('#refresh').addEventListener('click', load);
+    $('#q').addEventListener('input', renderMembers);
+    $('#f-team').addEventListener('change', renderMembers);
+    $('#csv').addEventListener('click', downloadCsv);
+    $('#log-all').addEventListener('click', () => { selected = null; renderMembers(); renderLogs(); });
+
+    $('#create-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const box = $('#create-alert');
+      const v = { id: $('#c-id').value, name: $('#c-name').value, team: $('#c-team').value, password: $('#c-pw').value };
+      const problem = AXAuth.validateNew(v);
+      if (problem) { box.textContent = problem; box.className = 'alert show error'; return; }
+      $('#c-submit').disabled = true; $('#c-submit').textContent = '만드는 중...';
+      try {
+        await AXAuth.adminCreateUser(v);
+        box.textContent = `'${AXAuth.normalizeId(v.id)}' 계정을 만들었습니다. 처음 비밀번호를 회원에게 알려 주세요.`;
+        box.className = 'alert show ok';
+        e.target.reset();
+        await load();
+      } catch (err) {
+        box.textContent = err.message; box.className = 'alert show error';
+      } finally {
+        $('#c-submit').disabled = false; $('#c-submit').textContent = '계정 만들기';
+      }
+    });
+  </script>
+</body>
+</html>

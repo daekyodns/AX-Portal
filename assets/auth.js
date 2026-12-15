@@ -1,0 +1,141 @@
+/*
+ * AX Portal 로그인 공통 코드 (Supabase)
+ * - 모든 페이지에서 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script> 다음에 불러옵니다.
+ * - 아래 키는 "공개용(publishable)" 키라서 웹페이지에 넣어도 됩니다.
+ *   누가 무엇을 볼 수 있는지는 Supabase 쪽 접근 권한(RLS)이 막아 줍니다. (supabase/schema.sql 참고)
+ */
+(function () {
+  const SUPABASE_URL = 'https://ngzestdcbmihryygwcao.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_XFnfkMhNa_YQL2JtmKWFgA_B91IKqgT';
+
+  // 아이디 로그인을 위해 내부적으로 쓰는 이메일 도메인 (실제 메일은 보내지 않음)
+  const ID_DOMAIN = 'ax-portal.local';
+
+  const TEAMS = [
+    '전략팀', '개발기획팀', 'FM사업부', 'PM사업부', '식음사업부', '경영지원팀',
+    '마이다스밸리 청평 G.C', '마이다스레이크 이천 G&R',
+  ];
+
+  const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: 'ax-portal-auth' },
+  });
+
+  const ID_RULE = /^[a-z0-9._-]{3,30}$/;
+  const normalizeId = (id) => String(id || '').trim().toLowerCase();
+  const idToEmail = (id) => `${normalizeId(id)}@${ID_DOMAIN}`;
+
+  // Supabase 오류 메시지를 알기 쉬운 한국어로
+  function explain(error) {
+    const m = String((error && (error.message || error.msg)) || error || '');
+    if (/Invalid login credentials/i.test(m)) return '아이디 또는 비밀번호가 맞지 않습니다.';
+    if (/already registered|already exists|duplicate key/i.test(m)) return '이미 사용 중인 아이디입니다.';
+    if (/Password should be at least/i.test(m)) return '비밀번호는 6자 이상이어야 합니다.';
+    if (/should be different/i.test(m)) return '지금 쓰는 비밀번호와 다른 비밀번호를 입력해 주세요.';
+    if (/rate limit|too many/i.test(m)) return '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.';
+    if (/Failed to fetch|NetworkError/i.test(m)) return '서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+    return m || '알 수 없는 오류가 발생했습니다.';
+  }
+
+  async function getSession() {
+    const { data } = await client.auth.getSession();
+    return data.session;
+  }
+
+  async function getProfile() {
+    const session = await getSession();
+    if (!session) return null;
+    const { data, error } = await client.from('profiles').select('*').eq('id', session.user.id).single();
+    if (error) return null;
+    return data;
+  }
+
+  async function signIn(id, password) {
+    const { error } = await client.auth.signInWithPassword({ email: idToEmail(id), password });
+    if (error) throw new Error(explain(error));
+    await client.rpc('record_login', { ua: navigator.userAgent }).catch(() => {});
+    return getProfile();
+  }
+
+  function validateNew({ id, name, team, password, password2 }) {
+    if (!ID_RULE.test(normalizeId(id))) return '아이디는 영문 소문자·숫자·( . _ - ) 3~30자로 입력해 주세요.';
+    if (!String(name || '').trim()) return '이름을 입력해 주세요.';
+    if (!team) return '소속을 골라 주세요.';
+    if (String(password || '').length < 6) return '비밀번호는 6자 이상이어야 합니다.';
+    if (password2 !== undefined && password !== password2) return '비밀번호 확인이 일치하지 않습니다.';
+    return null;
+  }
+
+  // 본인 가입: 가입 후 바로 로그인 상태가 됩니다 (이메일 인증 없음)
+  async function signUp({ id, name, team, password }) {
+    const { data, error } = await client.auth.signUp({
+      email: idToEmail(id), password,
+      options: { data: { login_id: normalizeId(id), name: name.trim(), team } },
+    });
+    if (error) throw new Error(explain(error));
+    if (data.user && data.user.identities && data.user.identities.length === 0) throw new Error('이미 사용 중인 아이디입니다.');
+    await client.rpc('record_login', { ua: navigator.userAgent }).catch(() => {});
+    return data.user;
+  }
+
+  // 관리자가 다른 사람 계정을 만들 때: 관리자 로그인 상태는 그대로 두고 별도 연결로 가입시킵니다.
+  async function adminCreateUser({ id, name, team, password }) {
+    const temp = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'ax-portal-admin-temp' },
+    });
+    const { data, error } = await temp.auth.signUp({
+      email: idToEmail(id), password,
+      options: { data: { login_id: normalizeId(id), name: name.trim(), team } },
+    });
+    if (error) throw new Error(explain(error));
+    if (!data.user || (data.user.identities && data.user.identities.length === 0)) throw new Error('이미 사용 중인 아이디입니다.');
+    await temp.auth.signOut().catch(() => {});
+    const { error: markErr } = await client.rpc('admin_mark_created', { target: data.user.id });
+    if (markErr) console.warn(markErr);
+    return data.user;
+  }
+
+  // 비밀번호 변경: 현재 비밀번호를 먼저 확인합니다.
+  async function changePassword(current, next) {
+    const session = await getSession();
+    if (!session) throw new Error('로그인이 필요합니다.');
+    const { error: checkErr } = await client.auth.signInWithPassword({ email: session.user.email, password: current });
+    if (checkErr) throw new Error('현재 비밀번호가 맞지 않습니다.');
+    const { error } = await client.auth.updateUser({ password: next });
+    if (error) throw new Error(explain(error));
+    await client.rpc('record_password_change').catch(() => {});
+  }
+
+  async function signOut() {
+    await client.auth.signOut();
+  }
+
+  // 로그인하지 않았으면 로그인 페이지로 보냅니다. 돌아올 주소를 함께 넘깁니다.
+  async function requireLogin() {
+    const profile = await getProfile();
+    if (!profile) {
+      const back = location.pathname.split('/').pop() || 'index.html';
+      location.replace(`./login.html?next=${encodeURIComponent(back)}`);
+      return null;
+    }
+    return profile;
+  }
+
+  // ./ 로 시작하는 이 사이트 안의 주소만 허용 (다른 사이트로 튕기는 것 방지)
+  function safeNext(fallback) {
+    const n = new URLSearchParams(location.search).get('next') || '';
+    return /^[\w.-]+\.html$/.test(n) ? `./${n}` : (fallback || './index.html');
+  }
+
+  const fmt = (iso, withTime = true) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    const p = (n) => String(n).padStart(2, '0');
+    const day = `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}`;
+    return withTime ? `${day} ${p(d.getHours())}:${p(d.getMinutes())}` : day;
+  };
+
+  window.AXAuth = {
+    client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
+    signIn, signUp, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt,
+  };
+})();

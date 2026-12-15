@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>로그인 · 대교디앤에스 AX Portal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" href="./assets/auth.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./assets/auth.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./index.html" aria-label="AX Portal 홈">
+        <img src="./assets/daekyo-ds-logo.png" alt="대교디앤에스" />
+        <span class="divider"></span><span class="label">AX PORTAL</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="center">
+    <form class="card" id="form" novalidate>
+      <h1>로그인</h1>
+      <p class="sub">아이디와 비밀번호를 입력해 주세요.</p>
+
+      <div class="alert" id="alert" role="alert"></div>
+
+      <div class="field">
+        <label for="id">아이디</label>
+        <input class="input" id="id" name="id" autocomplete="username" autocapitalize="off" spellcheck="false" required />
+      </div>
+      <div class="field">
+        <label for="pw">비밀번호</label>
+        <input class="input" id="pw" name="pw" type="password" autocomplete="current-password" required />
+      </div>
+
+      <button class="btn btn-primary btn-block" id="submit" type="submit">로그인</button>
+
+      <p class="foot-link">처음 오셨나요? <a href="./signup.html" id="signup-link">회원가입</a></p>
+      <p class="foot-link" style="margin-top:6px;font-size:12px">비밀번호를 잊었다면 관리자(전략팀)에게 문의해 주세요.</p>
+    </form>
+  </main>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const alertBox = $('#alert');
+    const show = (msg, kind = 'error') => { alertBox.textContent = msg; alertBox.className = `alert show ${kind}`; };
+
+    // 가입 페이지로 갈 때도 돌아올 주소를 유지
+    const nextParam = new URLSearchParams(location.search).get('next');
+    if (nextParam) $('#signup-link').href = `./signup.html?next=${encodeURIComponent(nextParam)}`;
+
+    // 이미 로그인되어 있으면 바로 이동
+    AXAuth.getProfile().then((p) => { if (p) location.replace(AXAuth.safeNext(p.role === 'admin' ? './admin.html' : './index.html')); });
+
+    $('#form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = $('#id').value, pw = $('#pw').value;
+      if (!id.trim() || !pw) return show('아이디와 비밀번호를 모두 입력해 주세요.');
+      $('#submit').disabled = true; $('#submit').textContent = '확인 중...';
+      try {
+        const profile = await AXAuth.signIn(id, pw);
+        location.replace(AXAuth.safeNext(profile && profile.role === 'admin' ? './admin.html' : './index.html'));
+      } catch (err) {
+        show(err.message);
+        $('#submit').disabled = false; $('#submit').textContent = '로그인';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -35,6 +35,10 @@
   <script src="https://unpkg.com/lucide-react@0.263.1/dist/umd/lucide-react.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
 
+  <!-- 로그인 (Supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./assets/auth.js"></script>
+
   <style>
     body { -webkit-font-smoothing: antialiased; }
     .fade-in { animation: fadeIn .18s ease-out; }
@@ -146,6 +150,63 @@
     return `${d.getMonth() + 1}월 ${d.getDate()}일 업데이트`;
   }
 
+  /* ---------------- 로그인 상태 (Supabase, assets/auth.js) ---------------- */
+  function ProfileMenu() {
+    const [profile, setProfile] = useState(undefined); // undefined: 확인 중, null: 로그인 안 함
+    const [open, setOpen] = useState(false);
+    const ref = useRef(null);
+
+    useEffect(() => {
+      if (!window.AXAuth) { setProfile(null); return; }
+      window.AXAuth.getProfile().then(setProfile).catch(() => setProfile(null));
+    }, []);
+
+    useEffect(() => {
+      if (!open) return;
+      const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+      document.addEventListener('mousedown', close);
+      return () => document.removeEventListener('mousedown', close);
+    }, [open]);
+
+    if (profile === undefined) return <span className="h-8 w-24 animate-pulse rounded-lg bg-slate-100" />;
+
+    if (!profile) {
+      return (
+        <div className="flex items-center gap-1.5">
+          <a href="./login.html" className="rounded-lg bg-navy-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-navy-700">로그인</a>
+          <a href="./signup.html" className="hidden rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 sm:inline-block">회원가입</a>
+        </div>
+      );
+    }
+
+    const name = profile.name || profile.login_id;
+    const logout = async () => { await window.AXAuth.signOut(); window.location.reload(); };
+    return (
+      <div className="relative" ref={ref}>
+        <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-2.5 rounded-lg py-1 pl-1 pr-2 hover:bg-slate-100" aria-expanded={open}>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-sm font-semibold text-white">
+            {name.slice(-2)}
+          </span>
+          <span className="hidden text-left leading-tight sm:block">
+            <span className="block text-sm font-semibold text-slate-800">{name}</span>
+            <span className="block text-[11px] text-slate-500">{profile.role === 'admin' ? '관리자' : (profile.team || '회원')}</span>
+          </span>
+          <Icon name="ChevronDown" className="hidden h-4 w-4 text-slate-400 sm:block" />
+        </button>
+        {open && (
+          <div className="pop-in absolute right-0 mt-2 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lift">
+            <div className="border-b border-slate-100 px-4 py-2.5 text-xs text-slate-500">아이디 <b className="text-slate-700">{profile.login_id}</b></div>
+            <a href="./account.html" className="block px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50">내 정보 · 비밀번호 변경</a>
+            {profile.role === 'admin' && (
+              <a href="./admin.html" className="block px-4 py-2.5 text-sm font-semibold text-navy-700 hover:bg-slate-50">관리자 페이지</a>
+            )}
+            <button onClick={logout} className="block w-full px-4 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50">로그아웃</button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   /* ---------------- Header ---------------- */
   function Header({ query, setQuery, category, setCategory, searchRef }) {
     const headerCats = CATEGORIES.filter((c) => c.inHeader);
@@ -201,16 +262,7 @@
               <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
             </button>
 
-            <button className="flex items-center gap-2.5 rounded-lg py-1 pl-1 pr-2 hover:bg-slate-100">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-sm font-semibold text-white">
-                {CURRENT_USER.name.slice(-2)}
-              </span>
-              <span className="hidden text-left leading-tight sm:block">
-                <span className="block text-sm font-semibold text-slate-800">{CURRENT_USER.name}</span>
-                <span className="block text-[11px] text-slate-500">{CURRENT_USER.title}</span>
-              </span>
-              <Icon name="ChevronDown" className="hidden h-4 w-4 text-slate-400 sm:block" />
-            </button>
+            <ProfileMenu />
           </div>
         </div>
 
