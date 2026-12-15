@@ -36,6 +36,20 @@
     return m || '알 수 없는 오류가 발생했습니다.';
   }
 
+  // 기록용 RPC 호출. Supabase의 rpc()는 진짜 Promise가 아니라서 .catch()를 바로 붙일 수 없습니다.
+  // { data, error }로 결과를 받고, 네트워크 오류 같은 예외는 try/catch로 잡습니다.
+  // 기록이 실패해도 로그인·비밀번호 변경 자체는 계속 진행되도록 경고만 남깁니다.
+  async function callRpc(name, args) {
+    try {
+      const { data, error } = await client.rpc(name, args);
+      if (error) console.warn(`[AXAuth] ${name} 실패:`, error.message);
+      return { data, error };
+    } catch (err) {
+      console.warn(`[AXAuth] ${name} 실패:`, err);
+      return { data: null, error: err };
+    }
+  }
+
   async function getSession() {
     const { data } = await client.auth.getSession();
     return data.session;
@@ -52,7 +66,7 @@
   async function signIn(id, password) {
     const { error } = await client.auth.signInWithPassword({ email: idToEmail(id), password });
     if (error) throw new Error(explain(error));
-    await client.rpc('record_login', { ua: navigator.userAgent }).catch(() => {});
+    await callRpc('record_login', { ua: navigator.userAgent });
     return getProfile();
   }
 
@@ -73,7 +87,7 @@
     });
     if (error) throw new Error(explain(error));
     if (data.user && data.user.identities && data.user.identities.length === 0) throw new Error('이미 사용 중인 아이디입니다.');
-    await client.rpc('record_login', { ua: navigator.userAgent }).catch(() => {});
+    await callRpc('record_login', { ua: navigator.userAgent });
     return data.user;
   }
 
@@ -88,9 +102,8 @@
     });
     if (error) throw new Error(explain(error));
     if (!data.user || (data.user.identities && data.user.identities.length === 0)) throw new Error('이미 사용 중인 아이디입니다.');
-    await temp.auth.signOut().catch(() => {});
-    const { error: markErr } = await client.rpc('admin_mark_created', { target: data.user.id });
-    if (markErr) console.warn(markErr);
+    try { await temp.auth.signOut(); } catch (_) { /* 임시 연결 정리 실패는 무시 */ }
+    await callRpc('admin_mark_created', { target: data.user.id });
     return data.user;
   }
 
@@ -102,7 +115,7 @@
     if (checkErr) throw new Error('현재 비밀번호가 맞지 않습니다.');
     const { error } = await client.auth.updateUser({ password: next });
     if (error) throw new Error(explain(error));
-    await client.rpc('record_password_change').catch(() => {});
+    await callRpc('record_password_change');
   }
 
   async function signOut() {
@@ -136,6 +149,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, signUp, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt,
+    signIn, signUp, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();
