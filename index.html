@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>대교디앤에스 AX Portal</title>
+
+  <!-- Pretendard (한글 UI 폰트) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Pretendard', 'system-ui', 'sans-serif'] },
+          colors: {
+            navy:  { 50:'#F1F4F9', 100:'#DFE6F0', 200:'#BCCADE', 500:'#2F4E78', 600:'#1E3A5F', 700:'#16304F', 800:'#0F2440', 900:'#0A1A30' },
+            fairway: { 50:'#EEF6F1', 100:'#D5EADD', 500:'#2E7D52', 600:'#236642', 700:'#1B5135' },
+          },
+          boxShadow: {
+            card: '0 1px 2px rgba(15,36,64,.04), 0 1px 3px rgba(15,36,64,.06)',
+            lift: '0 10px 24px -8px rgba(15,36,64,.18)',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- React / Babel / Lucide Icons -->
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script>window.react = window.React; /* lucide-react UMD는 소문자 전역 'react'를 참조 */</script>
+  <script src="https://unpkg.com/lucide-react@0.263.1/dist/umd/lucide-react.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+
+  <style>
+    body { -webkit-font-smoothing: antialiased; }
+    .fade-in { animation: fadeIn .18s ease-out; }
+    .pop-in  { animation: popIn .2s ease-out; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+    @keyframes popIn  { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+  const { useState, useMemo, useEffect, useRef } = React;
+  const Icons = window.LucideReact || {};
+
+  /* ============================================================
+   * 1) 카테고리 정의
+   *    - 새 사업 영역(F&B, FM/PM 등)을 열 때 여기에 한 줄 추가합니다.
+   *    - inHeader: true 이면 상단 헤더의 빠른 필터에도 노출됩니다.
+   * ============================================================ */
+  const CATEGORIES = [
+    { id: 'all',  label: '전체',      short: '전체',   icon: 'LayoutGrid', inHeader: true },
+    { id: 'hq',   label: '본사 스텝', short: '본사',   icon: 'Building2',  inHeader: true,  badge: 'bg-navy-50 text-navy-600 ring-navy-100' },
+    { id: 'golf', label: '골프·레저', short: '골프장', icon: 'Flag',       inHeader: true,  badge: 'bg-fairway-50 text-fairway-700 ring-fairway-100' },
+    // { id: 'fnb', label: 'F&B',   short: 'F&B',  icon: 'UtensilsCrossed', inHeader: false, badge: 'bg-amber-50 text-amber-700 ring-amber-100' },
+    // { id: 'fm',  label: 'FM/PM', short: 'FM/PM', icon: 'Wrench',         inHeader: false, badge: 'bg-sky-50 text-sky-700 ring-sky-100' },
+  ];
+
+  /* ============================================================
+   * 2) 자동화 서비스 목록
+   *    - 이 배열에 객체 하나를 추가하면 카드가 자동으로 렌더링됩니다.
+   *    - icon      : lucide 아이콘 이름 (https://lucide.dev/icons, PascalCase)
+   *    - category  : 위 CATEGORIES 의 id
+   *    - status    : 'live'(운영 중) | 'beta'(베타) | 'maintenance'(점검 중)
+   *    - actionUrl : 실제 워크플로우/외부 링크. 비워두면 '연동 준비 중'으로 안내됩니다.
+   * ============================================================ */
+  const AUTOMATION_SERVICES = [
+    {
+      id: 'hq-weekly-meeting',
+      title: '본사 스텝 주간회의',
+      category: 'hq',
+      icon: 'Users',
+      description: '부서별 주간 실적 및 주요 현안 자료를 자동 취합하고, 회의록 초안 및 핵심 요약본을 생성합니다.',
+      tags: ['자료취합', '자동요약', '회의록'],
+      status: 'live',
+      updatedAt: '2026-12-14',
+      owner: '경영전략팀',
+      buttonLabel: '자동화 실행하기',
+      actionUrl: './weekly-meeting.html',
+      steps: ['팀별 주간 업무를 표준 양식에 작성', '연·월·주차별로 모아보기', '수정 이력(작성자·시각) 자동 기록'],
+    },
+    {
+      id: 'golf-weekly-meeting',
+      title: '골프장 주간 회의',
+      category: 'golf',
+      icon: 'Flag',
+      description: '사업장별 운영 현황, 예약률, 이슈 사항을 표준 양식으로 통합 정리하여 주간 회의용 리포트를 생성합니다.',
+      tags: ['운영현황', '이슈트래킹', '주간보고'],
+      status: 'live',
+      updatedAt: '2026-12-12',
+      owner: '골프사업부',
+      buttonLabel: '자동화 실행하기',
+      actionUrl: './golf-meeting.html',
+      steps: ['골프장별 운영·시설·마케팅 / 코스관리 작성', '연·월·주차별로 모아보기', '수정 이력(작성자·시각) 자동 기록'],
+    },
+    {
+      id: 'golf-sales-report',
+      title: '골프장 매출리포트',
+      category: 'golf',
+      icon: 'BarChart3',
+      description: '일/주/월별 그린피, 카트피, 식음(F&B) 매출 데이터를 자동 집계하고 전년 대비 증감 및 핵심 KPI 대시보드를 제공합니다.',
+      tags: ['매출집계', 'KPI분석', '자동리포트'],
+      status: 'beta',
+      updatedAt: '2026-12-10',
+      owner: '골프사업부',
+      buttonLabel: '리포트 생성하기',
+      actionUrl: '',
+      steps: ['기간 선택 (일/주/월)', '그린피·카트피·F&B 매출 집계', '전년 대비 증감 및 KPI 대시보드 생성'],
+    },
+  ];
+
+  /* 히어로 요약 배지 수치 — 집계 시스템 연동 전까지는 null 이면 '--' 로 표시 */
+  const PORTAL_STATS = { savedHoursThisMonth: null };
+
+  const CURRENT_USER = { name: '홍길동', title: '전략팀장', dept: '경영전략팀' };
+
+  const STATUS_META = {
+    live:        { label: '운영 중', dot: 'bg-emerald-500', text: 'text-emerald-700' },
+    beta:        { label: '베타',    dot: 'bg-amber-500',   text: 'text-amber-700' },
+    maintenance: { label: '점검 중', dot: 'bg-slate-400',   text: 'text-slate-500' },
+  };
+
+  /* ------------------------------------------------------------ */
+
+  function Icon({ name, ...props }) {
+    const C = Icons[name] || Icons.Sparkles;
+    return C ? <C aria-hidden="true" {...props} /> : null;
+  }
+
+  const catById = (id) => CATEGORIES.find((c) => c.id === id) || {};
+
+  function formatDate(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    const diff = Math.floor((Date.now() - d.getTime()) / 86400000);
+    if (diff <= 0) return '오늘 업데이트';
+    if (diff === 1) return '어제 업데이트';
+    if (diff < 7) return `${diff}일 전 업데이트`;
+    return `${d.getMonth() + 1}월 ${d.getDate()}일 업데이트`;
+  }
+
+  /* ---------------- Header ---------------- */
+  function Header({ query, setQuery, category, setCategory, searchRef }) {
+    const headerCats = CATEGORIES.filter((c) => c.inHeader);
+    // 컴포넌트가 아닌 렌더 함수로 두어야 입력 중 포커스가 유지됩니다.
+    const renderSearch = (className, withRef) => (
+      <label className={`relative flex items-center ${className}`}>
+        <Icon name="Search" className="absolute left-3.5 h-4 w-4 text-slate-400" />
+        <input
+          ref={withRef ? searchRef : undefined}
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="원하는 자동화 업무를 검색하세요..."
+          className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-10 pr-12 text-sm placeholder:text-slate-400 focus:border-navy-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-navy-100"
+        />
+        <kbd className="pointer-events-none absolute right-3 hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-400 sm:block">/</kbd>
+      </label>
+    );
+
+    return (
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6 lg:px-8">
+          {/* Logo */}
+          <a href="./index.html" className="flex shrink-0 items-center gap-3" aria-label="대교디앤에스 AX Portal 홈">
+            <img src="./assets/daekyo-ds-logo.png" alt="대교디앤에스" className="h-9 w-auto sm:h-10" />
+            <span className="h-7 w-px bg-slate-200" />
+            <span className="text-[13px] font-bold tracking-wider text-navy-700">AX PORTAL</span>
+          </a>
+
+          {/* Search (desktop) */}
+          <div className="hidden flex-1 justify-center md:flex">
+            {renderSearch('w-full max-w-md', true)}
+          </div>
+
+          {/* Right */}
+          <div className="ml-auto flex items-center gap-2 md:ml-0">
+            <div className="hidden rounded-lg bg-slate-100 p-1 lg:flex" role="tablist" aria-label="업무 카테고리 빠른 필터">
+              {headerCats.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setCategory(c.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                    category === c.id ? 'bg-white text-navy-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  {c.short}
+                </button>
+              ))}
+            </div>
+
+            <button className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="알림">
+              <Icon name="Bell" className="h-5 w-5" />
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
+            </button>
+
+            <button className="flex items-center gap-2.5 rounded-lg py-1 pl-1 pr-2 hover:bg-slate-100">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-sm font-semibold text-white">
+                {CURRENT_USER.name.slice(-2)}
+              </span>
+              <span className="hidden text-left leading-tight sm:block">
+                <span className="block text-sm font-semibold text-slate-800">{CURRENT_USER.name}</span>
+                <span className="block text-[11px] text-slate-500">{CURRENT_USER.title}</span>
+              </span>
+              <Icon name="ChevronDown" className="hidden h-4 w-4 text-slate-400 sm:block" />
+            </button>
+          </div>
+        </div>
+
+        {/* Search (mobile/tablet) */}
+        <div className="border-t border-slate-100 px-4 py-2.5 md:hidden">
+          {renderSearch('w-full', false)}
+        </div>
+      </header>
+    );
+  }
+
+  /* ---------------- Hero ---------------- */
+  function Hero() {
+    const liveCount = AUTOMATION_SERVICES.filter((s) => s.status !== 'maintenance').length;
+    const saved = PORTAL_STATS.savedHoursThisMonth;
+    return (
+      <section className="relative overflow-hidden bg-gradient-to-br from-navy-800 via-navy-700 to-fairway-700">
+        {/* subtle contour pattern */}
+        <svg className="absolute -right-24 -top-24 h-96 w-96 text-white/5" viewBox="0 0 200 200" fill="none" stroke="currentColor" strokeWidth="1">
+          {[90, 75, 60, 45, 30].map((r) => <circle key={r} cx="100" cy="100" r={r} />)}
+        </svg>
+        <div className="relative mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8 sm:px-6 md:py-10 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+          <div className="max-w-2xl">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-emerald-100 ring-1 ring-white/15">
+              <Icon name="Zap" className="h-3.5 w-3.5" /> AI Transformation
+            </span>
+            <h1 className="mt-3 text-2xl font-bold leading-snug text-white sm:text-3xl">
+              더 스마트하게 일하는 대교디앤에스,<br className="hidden sm:block" /> AX 사무자동화 허브
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-navy-100 sm:text-base">
+              반복적인 자료 취합과 보고서 작성은 AI에게 맡기고, 더 가치 있는 의사결정에 집중하세요.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md lg:w-auto">
+            <StatBadge icon="CheckCircle2" label="운영 중인 자동화" value={liveCount} unit="건" />
+            <StatBadge icon="Clock" label="이번 달 절감된 업무 시간" value={saved ?? '--'} unit="시간" />
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  function StatBadge({ icon, label, value, unit }) {
+    return (
+      <div className="rounded-xl bg-white/10 px-4 py-3 ring-1 ring-white/15 backdrop-blur-sm lg:min-w-[180px]">
+        <div className="flex items-center gap-1.5 text-xs text-navy-100">
+          <Icon name={icon} className="h-3.5 w-3.5" /> {label}
+        </div>
+        <div className="mt-1 text-2xl font-bold text-white">
+          {value}<span className="ml-0.5 text-sm font-medium text-navy-100">{unit}</span>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- Category Tabs ---------------- */
+  function CategoryTabs({ category, setCategory, counts }) {
+    return (
+      <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" role="tablist" aria-label="업무 카테고리">
+        <div className="flex w-max gap-2">
+          {CATEGORIES.map((c) => {
+            const active = category === c.id;
+            return (
+              <button
+                key={c.id}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setCategory(c.id)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${
+                  active
+                    ? 'bg-navy-700 text-white shadow-sm'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-800'
+                }`}
+              >
+                <Icon name={c.icon} className="h-4 w-4" />
+                {c.label}
+                <span className={`ml-0.5 rounded-full px-1.5 text-xs ${active ? 'bg-white/20' : 'bg-slate-100 text-slate-500'}`}>
+                  {counts[c.id] ?? 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- Cards ---------------- */
+  function ServiceCard({ service, onRun }) {
+    const cat = catById(service.category);
+    const status = STATUS_META[service.status] || STATUS_META.live;
+    const isGolf = service.category === 'golf';
+    return (
+      <article className="group flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-card transition hover:-translate-y-0.5 hover:border-navy-200 hover:shadow-lift">
+        <div className="flex items-start justify-between">
+          <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${isGolf ? 'bg-fairway-50 text-fairway-600' : 'bg-navy-50 text-navy-600'}`}>
+            <Icon name={service.icon} className="h-5 w-5" />
+          </span>
+          <span className={`rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-inset ${cat.badge || 'bg-slate-100 text-slate-600 ring-slate-200'}`}>
+            {cat.label}
+          </span>
+        </div>
+
+        <h3 className="mt-4 text-lg font-bold text-slate-900">{service.title}</h3>
+        <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-slate-600">{service.description}</p>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {service.tags.map((t) => (
+            <span key={t} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">#{t}</span>
+          ))}
+        </div>
+
+        <div className="mt-auto pt-5">
+          <div className="mb-3 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+            <span className={`inline-flex items-center gap-1.5 font-semibold ${status.text}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} /> {status.label}
+            </span>
+            <span className="text-slate-400">{formatDate(service.updatedAt)}</span>
+          </div>
+          <button
+            onClick={() => onRun(service)}
+            disabled={service.status === 'maintenance'}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-navy-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-navy-200 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            {service.buttonLabel || '자동화 실행하기'}
+            <Icon name="ArrowRight" className="h-4 w-4 transition group-hover:translate-x-0.5" />
+          </button>
+        </div>
+      </article>
+    );
+  }
+
+  function ProposalCard({ onPropose }) {
+    return (
+      <article className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-6 text-center transition hover:border-fairway-500 hover:bg-fairway-50/40">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-fairway-600 ring-1 ring-slate-200">
+          <Icon name="Plus" className="h-5 w-5" />
+        </span>
+        <h3 className="mt-4 text-base font-bold text-slate-800">새로운 자동화 업무 제안하기</h3>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
+          자동화가 필요한 단순 반복 업무가 있다면<br />경영전략팀에 제안해 주세요.
+        </p>
+        <button
+          onClick={onPropose}
+          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-fairway-700 ring-1 ring-fairway-500/40 hover:bg-fairway-50"
+        >
+          <Icon name="Lightbulb" className="h-4 w-4" /> 업무 제안하기
+        </button>
+      </article>
+    );
+  }
+
+  /* ---------------- Modal ---------------- */
+  function Modal({ open, onClose, children, labelledBy }) {
+    useEffect(() => {
+      if (!open) return;
+      const onKey = (e) => e.key === 'Escape' && onClose();
+      document.addEventListener('keydown', onKey);
+      document.body.style.overflow = 'hidden';
+      return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
+    }, [open, onClose]);
+    if (!open) return null;
+    return (
+      <div className="fade-in fixed inset-0 z-50 flex items-end justify-center bg-navy-900/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
+        <div
+          role="dialog" aria-modal="true" aria-labelledby={labelledBy}
+          className="pop-in relative w-full max-w-lg rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button onClick={onClose} className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="닫기">
+            <Icon name="X" className="h-5 w-5" />
+          </button>
+          {children}
+        </div>
+      </div>
+    );
+  }
+
+  function RunModal({ service, onClose }) {
+    if (!service) return null;
+    const cat = catById(service.category);
+    const connected = Boolean(service.actionUrl);
+    const run = () => {
+      if (connected) {
+        // 포털 내부 페이지는 같은 탭, 외부 링크(http)는 새 창
+        if (/^https?:/.test(service.actionUrl)) window.open(service.actionUrl, '_blank', 'noopener');
+        else window.location.href = service.actionUrl;
+      }
+      onClose();
+    };
+    return (
+      <Modal open onClose={onClose} labelledBy="run-title">
+        <div className="p-6">
+          <span className={`rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-inset ${cat.badge || ''}`}>{cat.label}</span>
+          <h2 id="run-title" className="mt-3 text-xl font-bold text-slate-900">{service.title}</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{service.description}</p>
+
+          {service.steps?.length > 0 && (
+            <ol className="mt-5 space-y-2.5 rounded-xl bg-slate-50 p-4">
+              {service.steps.map((s, i) => (
+                <li key={s} className="flex items-center gap-3 text-sm text-slate-700">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy-700 text-xs font-bold text-white">{i + 1}</span>
+                  {s}
+                </li>
+              ))}
+            </ol>
+          )}
+
+          <div className={`mt-4 flex gap-2.5 rounded-lg p-3 text-sm ${connected ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
+            <Icon name={connected ? 'CheckCircle2' : 'AlertCircle'} className="mt-0.5 h-4 w-4 shrink-0" />
+            {connected
+              ? '실행하기를 누르면 작성 화면으로 이동합니다.'
+              : '현재 실제 워크플로우와 연동을 준비하고 있습니다. 연동이 완료되면 이 버튼으로 바로 실행됩니다.'}
+          </div>
+
+          <div className="mt-4 text-xs text-slate-400">담당: {service.owner} · {formatDate(service.updatedAt)}</div>
+        </div>
+        <div className="flex flex-col-reverse gap-2 border-t border-slate-100 px-6 py-4 sm:flex-row sm:justify-end">
+          <button onClick={onClose} className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">취소</button>
+          <button onClick={run} className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-navy-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-800">
+            {connected ? <>실행하기 <Icon name="ExternalLink" className="h-4 w-4" /></> : '확인'}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
+  function ProposalModal({ open, onClose, onSubmitted }) {
+    const [form, setForm] = useState({ title: '', category: 'hq', detail: '' });
+    useEffect(() => { if (open) setForm({ title: '', category: 'hq', detail: '' }); }, [open]);
+    const submit = (e) => {
+      e.preventDefault();
+      // TODO: 실제 제안 접수 API / 그룹웨어 연동
+      console.log('[AX Portal] 업무 제안', form);
+      onSubmitted();
+    };
+    return (
+      <Modal open={open} onClose={onClose} labelledBy="propose-title">
+        <form onSubmit={submit}>
+          <div className="p-6">
+            <h2 id="propose-title" className="text-xl font-bold text-slate-900">자동화 업무 제안</h2>
+            <p className="mt-1 text-sm text-slate-500">경영전략팀 AX 추진 파트에서 검토 후 회신드립니다.</p>
+
+            <div className="mt-5 space-y-4">
+              <Field label="업무명">
+                <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="예) 월간 시설 점검 결과 취합"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
+              </Field>
+              <Field label="업무 영역">
+                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100">
+                  {CATEGORIES.filter((c) => c.id !== 'all').map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                  <option value="etc">기타</option>
+                </select>
+              </Field>
+              <Field label="현재 업무 방식과 소요 시간">
+                <textarea required rows={4} value={form.detail} onChange={(e) => setForm({ ...form, detail: e.target.value })}
+                  placeholder="예) 매주 월요일 각 사업장 엑셀 파일을 메일로 받아 수작업으로 합치는 데 약 2시간 소요"
+                  className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
+              </Field>
+            </div>
+          </div>
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-100 px-6 py-4 sm:flex-row sm:justify-end">
+            <button type="button" onClick={onClose} className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">취소</button>
+            <button type="submit" className="rounded-lg bg-fairway-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-fairway-700">제안 보내기</button>
+          </div>
+        </form>
+      </Modal>
+    );
+  }
+
+  function Field({ label, children }) {
+    return (
+      <label className="block">
+        <span className="mb-1.5 block text-sm font-semibold text-slate-700">{label}</span>
+        {children}
+      </label>
+    );
+  }
+
+  function Toast({ message }) {
+    if (!message) return null;
+    return (
+      <div className="pop-in fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-navy-800 px-4 py-3 text-sm font-medium text-white shadow-lift">
+        <Icon name="CheckCircle2" className="h-4 w-4 text-emerald-300" /> {message}
+      </div>
+    );
+  }
+
+  /* ---------------- Footer ---------------- */
+  function Footer({ onContact }) {
+    return (
+      <footer className="mt-16 border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 text-sm sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
+          <div>
+            <p className="font-semibold text-slate-700">대교디앤에스 AX Portal</p>
+            <p className="mt-0.5 text-slate-500">운영: 대교디앤에스 전략팀</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="#" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-slate-600 hover:bg-slate-100">
+              <Icon name="BookOpen" className="h-4 w-4" /> 이용 가이드
+            </a>
+            <button onClick={onContact} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
+              <Icon name="LifeBuoy" className="h-4 w-4" /> 오류 문의
+            </button>
+          </div>
+        </div>
+      </footer>
+    );
+  }
+
+  /* ---------------- App ---------------- */
+  function App() {
+    const [query, setQuery] = useState('');
+    const [category, setCategory] = useState('all');
+    const [running, setRunning] = useState(null);
+    const [proposing, setProposing] = useState(false);
+    const [toast, setToast] = useState('');
+    const searchRef = useRef(null);
+
+    // '/' 키로 검색창 포커스
+    useEffect(() => {
+      const onKey = (e) => {
+        if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+          e.preventDefault();
+          searchRef.current?.focus();
+        }
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, []);
+
+    useEffect(() => {
+      if (!toast) return;
+      const t = setTimeout(() => setToast(''), 2600);
+      return () => clearTimeout(t);
+    }, [toast]);
+
+    const searched = useMemo(() => {
+      const q = query.trim().toLowerCase().replace(/^#/, '');
+      if (!q) return AUTOMATION_SERVICES;
+      return AUTOMATION_SERVICES.filter((s) =>
+        [s.title, s.description, catById(s.category).label, ...s.tags].join(' ').toLowerCase().includes(q)
+      );
+    }, [query]);
+
+    const counts = useMemo(() => {
+      const c = { all: searched.length };
+      searched.forEach((s) => { c[s.category] = (c[s.category] || 0) + 1; });
+      return c;
+    }, [searched]);
+
+    const visible = category === 'all' ? searched : searched.filter((s) => s.category === category);
+
+    return (
+      <div className="flex min-h-screen flex-col">
+        <Header query={query} setQuery={setQuery} category={category} setCategory={setCategory} searchRef={searchRef} />
+        <Hero />
+
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-8 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-navy-800">핵심 자동화 서비스</h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                {query ? <>"<b className="text-slate-700">{query}</b>" 검색 결과 {visible.length}건</> : '업무를 선택하고 바로 실행해 보세요.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <CategoryTabs category={category} setCategory={setCategory} counts={counts} />
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {visible.map((s) => <ServiceCard key={s.id} service={s} onRun={setRunning} />)}
+            <ProposalCard onPropose={() => setProposing(true)} />
+          </div>
+
+          {visible.length === 0 && (
+            <div className="mt-6 flex flex-col items-center rounded-2xl border border-slate-200 bg-white py-10 text-center">
+              <Icon name="SearchX" className="h-8 w-8 text-slate-300" />
+              <p className="mt-3 font-semibold text-slate-700">조건에 맞는 자동화 서비스가 없습니다</p>
+              <p className="mt-1 text-sm text-slate-500">다른 검색어를 입력하거나, 필요한 업무를 제안해 주세요.</p>
+              <button onClick={() => { setQuery(''); setCategory('all'); }} className="mt-4 text-sm font-semibold text-navy-600 hover:underline">
+                필터 초기화
+              </button>
+            </div>
+          )}
+        </main>
+
+        <Footer onContact={() => setToast('오류 문의: 대교디앤에스 전략팀으로 연결됩니다.')} />
+
+        <RunModal service={running} onClose={() => setRunning(null)} />
+        <ProposalModal
+          open={proposing}
+          onClose={() => setProposing(false)}
+          onSubmitted={() => { setProposing(false); setToast('제안이 접수되었습니다. 검토 후 회신드리겠습니다.'); }}
+        />
+        <Toast message={toast} />
+      </div>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
