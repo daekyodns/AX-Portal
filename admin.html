@@ -86,6 +86,13 @@
 
     <section class="panel" id="manage" hidden>
       <h2 id="manage-title"></h2>
+      <div class="alert" id="role-alert" role="alert"></div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--slate-100)">
+        <span style="font-size:13px;font-weight:600;color:var(--slate-700)">권한</span>
+        <span id="role-badge"></span>
+        <button class="btn btn-ghost btn-sm" id="role-btn" type="button"></button>
+        <span class="muted" id="role-note" style="font-size:13px"></span>
+      </div>
       <div class="alert" id="reset-alert" role="alert"></div>
       <form class="form-row" id="reset-form" novalidate autocomplete="off" style="grid-template-columns: minmax(0, 320px) auto auto 1fr">
         <div class="field">
@@ -193,6 +200,12 @@
     }
 
     let resetArmed = false, resetTimer = null, lastManaged = null;
+    let roleArmed = false, roleTimer = null;
+    function disarmRole() {
+      roleArmed = false; clearTimeout(roleTimer);
+      const m = members.find((x) => x.id === selected);
+      if (m) $('#role-btn').textContent = m.role === 'admin' ? '관리자 해제' : '관리자로 지정';
+    }
     function disarmReset() {
       resetArmed = false; clearTimeout(resetTimer);
       $('#r-submit').textContent = '비밀번호 초기화';
@@ -204,7 +217,8 @@
       $('#manage').hidden = !m;
       disarmReset();
       if (!m) return;
-      if (m.id !== lastManaged) { $('#reset-alert').className = 'alert'; $('#r-pw').value = ''; lastManaged = m.id; }
+      if (m.id !== lastManaged) { $('#reset-alert').className = 'alert'; $('#role-alert').className = 'alert'; $('#r-pw').value = ''; lastManaged = m.id; }
+      renderRole(m);
       $('#manage-title').textContent = `${m.name || m.login_id}(${m.login_id}) 님 관리`;
       const isMe = m.id === me.id;
       $('#r-pw').disabled = isMe; $('#r-gen').disabled = isMe; $('#r-submit').disabled = isMe;
@@ -212,6 +226,21 @@
       $('#manage-note').textContent = isMe
         ? '본인 비밀번호는 [내 정보]에서 바꿔 주세요.'
         : '초기화하면 그 회원은 다른 기기에서 모두 로그아웃되고, 임시 비밀번호로 로그인한 뒤 새 비밀번호로 바꿔야 포털을 쓸 수 있습니다.' + last;
+    }
+
+    // 권한: 관리자로 지정 / 관리자 해제 (본인 권한은 바꿀 수 없음)
+    function renderRole(m) {
+      const isMe = m.id === me.id;
+      const rb = $('#role-badge'); rb.innerHTML = '';
+      rb.append(badge(m.role === 'admin' ? '관리자' : '회원', m.role));
+      $('#role-btn').hidden = isMe;
+      disarmRole();
+      const changed = m.role_changed_at ? ` · 마지막 변경: ${fmt(m.role_changed_at)}` : '';
+      $('#role-note').textContent = isMe
+        ? '본인 권한은 바꿀 수 없습니다. (관리자가 아무도 없게 되는 것을 막기 위해)'
+        : (m.role === 'admin'
+          ? '관리자는 모든 회원 정보·로그인 기록을 보고, 계정 만들기·비밀번호 초기화·안내 팝업 관리를 할 수 있습니다.'
+          : '관리자로 지정하면 이 관리자 페이지를 똑같이 쓸 수 있습니다.') + changed;
     }
 
     function renderLogs() {
@@ -262,6 +291,34 @@
     $('#q').addEventListener('input', renderMembers);
     $('#f-team').addEventListener('change', renderMembers);
     $('#csv').addEventListener('click', downloadCsv);
+    // 실수 방지: 5초 안에 한 번 더 눌러야 바뀝니다
+    $('#role-btn').addEventListener('click', async () => {
+      const m = members.find((x) => x.id === selected);
+      if (!m || m.id === me.id) return;
+      const next = m.role === 'admin' ? 'member' : 'admin';
+      if (!roleArmed) {
+        roleArmed = true;
+        $('#role-btn').textContent = next === 'admin' ? '한 번 더 누르면 관리자로 지정' : '한 번 더 누르면 관리자 해제';
+        roleTimer = setTimeout(disarmRole, 5000);
+        return;
+      }
+      roleArmed = false; clearTimeout(roleTimer);
+      const box = $('#role-alert');
+      $('#role-btn').disabled = true; $('#role-btn').textContent = '바꾸는 중...';
+      try {
+        await AXAuth.adminSetRole(m.id, next);
+        box.textContent = next === 'admin'
+          ? `'${m.login_id}' 님을 관리자로 지정했습니다. 그분이 다음에 화면을 열 때부터 관리자 메뉴가 보입니다.`
+          : `'${m.login_id}' 님의 관리자 권한을 해제했습니다.`;
+        box.className = 'alert show ok';
+        await load();
+      } catch (err) {
+        box.textContent = err.message; box.className = 'alert show error';
+      } finally {
+        $('#role-btn').disabled = false; disarmRole();
+      }
+    });
+
     $('#r-gen').addEventListener('click', () => { $('#r-pw').value = AXAuth.makeTempPassword(); disarmReset(); });
     $('#r-pw').addEventListener('input', disarmReset);
 

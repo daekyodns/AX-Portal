@@ -36,6 +36,8 @@
     if (/admin only/i.test(m)) return '관리자만 할 수 있습니다.';
     if (/use account page/i.test(m)) return '본인 비밀번호는 [내 정보]에서 바꿔 주세요.';
     if (/member not found/i.test(m)) return '회원을 찾을 수 없습니다.';
+    if (/cannot change own role/i.test(m)) return '본인 권한은 바꿀 수 없습니다.';
+    if (/last admin/i.test(m)) return '마지막 관리자는 해제할 수 없습니다.';
     if (/rate limit|too many/i.test(m)) return '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.';
     if (/Failed to fetch|NetworkError/i.test(m)) return '서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
     return m || '알 수 없는 오류가 발생했습니다.';
@@ -122,6 +124,12 @@
     if (error) throw new Error(explain(error));
   }
 
+  // 관리자: 다른 회원을 관리자로 지정('admin')하거나 해제('member')
+  async function adminSetRole(targetId, role) {
+    const { error } = await callRpc('admin_set_role', { target: targetId, new_role: role });
+    if (error) throw new Error(explain(error));
+  }
+
   // 읽기 쉬운 임시 비밀번호 (헷갈리는 글자 0·O·1·l·I 제외)
   function makeTempPassword() {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -166,6 +174,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
+    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, adminSetRole, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();
