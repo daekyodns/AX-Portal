@@ -33,6 +33,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./assets/auth.js"></script>
   <script src="./assets/meeting-store.js"></script>
+  <script src="./assets/print-preview.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -40,13 +41,11 @@
     .slide-in { animation: slideIn .22s ease-out; }
     @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
     @keyframes slideIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+    /* 인쇄는 [인쇄] 버튼 → 인쇄 미리보기(assets/print-preview.js)에서만 합니다.
+       미리보기 없이 브라우저 메뉴로 인쇄하면 안내 문구만 나옵니다. */
     @media print {
-      @page { size: A4 landscape; margin: 10mm; }
-      body { background: #fff !important; }
-      .no-print { display: none !important; }
-      .print-area { box-shadow: none !important; border: 0 !important; padding: 0 !important; }
-      .print-area table { font-size: 11px; }
-      .print-page { break-after: page; }
+      body:not(.pp-printing) > * { display: none !important; }
+      body:not(.pp-printing)::after { content: '인쇄는 화면의 [인쇄] 버튼을 눌러 "인쇄 미리보기"에서 해 주세요.'; display: block; padding: 40px; font: 16px sans-serif; }
     }
   </style>
 </head>
@@ -199,11 +198,12 @@
    *  일반 줄      → "• 굵은 제목"   ('_' 앞까지 굵게, 뒤는 보통 글씨)
    *  '-' 로 시작 → "  - 세부 항목" (들여쓰기, 회색)
    * ------------------------------------------------------------ */
-  function ContentView({ text, compact }) {
-    const lines = (text || '').split('\n').filter((l) => l.trim());
-    if (!lines.length) return <span className="text-slate-300">—</span>;
+  function ContentView({ text, compact, range }) {
+    const all = (text || '').split('\n').filter((l) => l.trim());
+    if (!all.length) return <span className="text-slate-300">—</span>;
+    const lines = range ? all.slice(range[0], range[1]) : all; // 인쇄 시 긴 내용을 쪽 단위로 나눠 그림
     return (
-      <div className={compact ? 'space-y-0.5 text-[13px]' : 'space-y-1 text-sm'}>
+      <div data-blocks="" className={compact ? 'space-y-0.5 text-[13px]' : 'space-y-1 text-sm'}>
         {lines.map((raw, i) => {
           const line = raw.trim();
           if (line.startsWith('-')) {
@@ -640,6 +640,62 @@
     );
   }
 
+  /* ---------------- 인쇄용 보고서 (미리보기 = 출력물) ----------------
+   * 화면의 표와 같은 모양으로, A4 가로 쪽에 맞춰 나눠 그립니다.
+   * ------------------------------------------------------------------ */
+  function printReport(team, doc, weekKey) {
+    const info = weekInfo(weekKey);
+    const units = [];
+    if (teamSummary(doc).written) doc.sections.forEach((s) => (s.tasks.length ? s.tasks.forEach((t) => units.push({ s, t })) : units.push({ s, t: null })));
+    const count = (t) => (t ? (t.content || '').split('\n').filter((l) => l.trim()).length : 0);
+    return {
+      key: team.id, name: `${team.name} · ${info.full}`, units,
+      blockCount: (u) => count(units[u].t),
+      renderHead: () => (
+        <div className="mb-3 flex items-end justify-between gap-4 border-b-2 border-sheet-head pb-2">
+          <div>
+            <p className="text-[11px] font-semibold text-fairway-600">{REPORT_TITLE}</p>
+            <h2 className="mt-0.5 text-xl font-bold text-slate-900">{team.name}</h2>
+          </div>
+          <p className="text-sm text-slate-600">{info.full} · 회의일 {info.date}</p>
+        </div>
+      ),
+      renderContHead: () => <p className="mb-2 text-xs font-semibold text-slate-500">{team.name} · {info.full} (이어서)</p>,
+      renderTable: (pieces) => {
+        if (!units.length) return <div className="rounded-lg bg-slate-50 py-6 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</div>;
+        return (
+          <table className="w-full border-collapse">
+            <colgroup><col className="w-[10%]" /><col className="w-[12%]" /><col /><col className="w-[12%]" /></colgroup>
+            <thead>
+              <tr className="bg-sheet-head text-white">
+                {['구분', '추진업무', '세부내용', '비고'].map((h) => <th key={h} className="border border-sheet-head py-1.5 text-sm font-bold">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {pieces.map((p, i) => {
+                const { s, t } = units[p.u];
+                let span = 0;
+                if (i === 0 || units[pieces[i - 1].u].s !== s) { span = 1; while (i + span < pieces.length && units[pieces[i + span].u].s === s) span++; }
+                const sec = span > 0 && <td rowSpan={span} className="border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800">{s.name}</td>;
+                if (!t) return <tr key={i} data-unit={p.u}>{sec}<td colSpan={3} className="border border-slate-300 px-3 py-3 text-sm text-slate-400">추진업무가 없습니다.</td></tr>;
+                return (
+                  <tr key={i} data-unit={p.u} className="align-top">
+                    {sec}
+                    <td className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800">
+                      <span className="break-keep">{t.name}</span>{p.from > 0 && <span className="block text-[11px] font-medium text-slate-400">(이어서)</span>}
+                    </td>
+                    <td className="border border-slate-300 px-3 py-2.5"><ContentView text={t.content} compact range={[p.from, p.to]} /></td>
+                    <td className="border border-slate-300 px-2 py-2.5 text-sm text-slate-700"><span className="whitespace-pre-wrap">{p.from === 0 ? t.note : ''}</span></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        );
+      },
+    };
+  }
+
   /* ---------------- 전체 팀 모아보기 (회의용) ---------------- */
   function AllTeamsView({ weekKey, teamsMap, onOpenTeam }) {
     const info = weekInfo(weekKey);
@@ -683,6 +739,18 @@
     const [editingId, setEditingId] = useState(null);
     const [history, setHistory] = useState(null); // null | { taskId }
     const [toast, setToast] = useState('');
+    const [printing, setPrinting] = useState(null); // null | 'one' | 'all'  (인쇄 미리보기)
+    const printKeyRef = useRef(null);
+    useEffect(() => {
+      const onKey = (e) => {
+        if (!((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') || document.getElementById('pp-root')) return;
+        e.preventDefault();
+        if (printKeyRef.current) printKeyRef.current();
+        else setToast('인쇄는 주간 보기에서 [인쇄] 버튼으로 해 주세요.');
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, []);
 
     const editingRef = useRef(null);
     editingRef.current = editingId;
@@ -818,6 +886,8 @@
     const sm = teamSummary(doc);
     const info = weekInfo(weekKey);
     const teamsMap = yearDocs[weekKey] || {};
+    const canPrint = view === 'week' && (teamId === 'all' || (team && doc && doc.teamId === teamId));
+    printKeyRef.current = canPrint ? () => setPrinting(teamId === 'all' ? 'all' : 'one') : null;
 
     return (
       <div className="min-h-screen">
@@ -869,7 +939,7 @@
               <>
                 <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-sm text-slate-500"><b className="text-slate-800">{info.full}</b> · 회의일 {info.date} · 팀별 보고서를 한 번에 봅니다.</p>
-                  <Btn onClick={() => window.print()}><Icon name="Printer" className="h-4 w-4" /> 전체 팀 인쇄</Btn>
+                  <Btn onClick={() => setPrinting('all')}><Icon name="Printer" className="h-4 w-4" /> 전체 팀 인쇄</Btn>
                 </div>
                 <AllTeamsView weekKey={weekKey} teamsMap={teamsMap} onOpenTeam={setTeamId} />
               </>
@@ -889,7 +959,7 @@
                   <div className="no-print flex flex-wrap gap-2">
                     {sm.filled === 0 && prevDoc && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 내용 불러오기</Btn>}
                     <Btn onClick={() => setHistory({ taskId: null })}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>
-                    <Btn onClick={() => window.print()}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
+                    <Btn onClick={() => setPrinting('one')}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
                   </div>
                 </div>
                 {sm.last && (
@@ -908,6 +978,10 @@
 
         {history && doc && (
           <HistoryPanel doc={doc} filterTaskId={history.taskId} onClearFilter={() => setHistory({ taskId: null })} onClose={() => setHistory(null)} />
+        )}
+        {printing && (
+          <AXPrintPreview title={`${REPORT_TITLE} · ${info.full}`} onClose={() => setPrinting(null)}
+            reports={printing === 'all' ? TEAMS.map((t) => printReport(t, teamsMap[t.id], weekKey)) : [printReport(team, doc, weekKey)]} />
         )}
         {toast && (
           <div className="fade-in no-print fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-navy-800 px-4 py-3 text-sm font-medium text-white shadow-lg">
