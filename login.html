@@ -37,8 +37,7 @@
 
       <button class="btn btn-primary btn-block" id="submit" type="submit">로그인</button>
 
-      <p class="foot-link">처음 오셨나요? <a href="./signup.html" id="signup-link">회원가입</a></p>
-      <p class="foot-link" style="margin-top:6px;font-size:12px">비밀번호를 잊었다면 관리자(전략팀)에게 문의해 주세요.</p>
+      <p class="foot-link" style="font-size:13px">계정이 없거나 비밀번호를 잊었다면<br />관리자(전략팀)에게 문의해 주세요.</p>
     </form>
   </main>
 
@@ -46,10 +45,6 @@
     const $ = (s) => document.querySelector(s);
     const alertBox = $('#alert');
     const show = (msg, kind = 'error') => { alertBox.textContent = msg; alertBox.className = `alert show ${kind}`; };
-
-    // 가입 페이지로 갈 때도 돌아올 주소를 유지
-    const nextParam = new URLSearchParams(location.search).get('next');
-    if (nextParam) $('#signup-link').href = `./signup.html?next=${encodeURIComponent(nextParam)}`;
 
     // 이미 로그인되어 있으면 바로 이동
     AXAuth.getProfile().then((p) => { if (p) location.replace(AXAuth.safeNext(p.role === 'admin' ? './admin.html' : './index.html')); });

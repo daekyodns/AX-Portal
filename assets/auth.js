@@ -31,6 +31,9 @@
     if (/already registered|already exists|duplicate key/i.test(m)) return '이미 사용 중인 아이디입니다.';
     if (/Password should be at least/i.test(m)) return '비밀번호는 6자 이상이어야 합니다.';
     if (/should be different/i.test(m)) return '지금 쓰는 비밀번호와 다른 비밀번호를 입력해 주세요.';
+    if (/Database error saving new user|signup disabled/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
+    if (/Signups not allowed/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
+    if (/admin only/i.test(m)) return '관리자만 할 수 있습니다.';
     if (/rate limit|too many/i.test(m)) return '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.';
     if (/Failed to fetch|NetworkError/i.test(m)) return '서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
     return m || '알 수 없는 오류가 발생했습니다.';
@@ -79,31 +82,23 @@
     return null;
   }
 
-  // 본인 가입: 가입 후 바로 로그인 상태가 됩니다 (이메일 인증 없음)
-  async function signUp({ id, name, team, password }) {
-    const { data, error } = await client.auth.signUp({
-      email: idToEmail(id), password,
-      options: { data: { login_id: normalizeId(id), name: name.trim(), team } },
-    });
-    if (error) throw new Error(explain(error));
-    if (data.user && data.user.identities && data.user.identities.length === 0) throw new Error('이미 사용 중인 아이디입니다.');
-    await callRpc('record_login', { ua: navigator.userAgent });
-    return data.user;
-  }
-
-  // 관리자가 다른 사람 계정을 만들 때: 관리자 로그인 상태는 그대로 두고 별도 연결로 가입시킵니다.
+  // 관리자만 계정을 만들 수 있습니다 (회원가입 화면 없음).
+  // 1) 서버에서 관리자인지 확인하고 10분짜리 일회용 허가표를 받습니다.
+  // 2) 관리자 로그인 상태는 그대로 두고, 별도 연결로 그 허가표를 붙여 계정을 만듭니다.
+  //    허가표가 없는 가입 요청은 데이터베이스가 거부합니다 (supabase/admin-only-signup.sql).
   async function adminCreateUser({ id, name, team, password }) {
+    const { data: ticket, error: ticketErr } = await callRpc('create_signup_ticket', { p_login_id: normalizeId(id) });
+    if (ticketErr || !ticket) throw new Error(explain(ticketErr || '허가표를 받지 못했습니다.'));
     const temp = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'ax-portal-admin-temp' },
     });
     const { data, error } = await temp.auth.signUp({
       email: idToEmail(id), password,
-      options: { data: { login_id: normalizeId(id), name: name.trim(), team } },
+      options: { data: { login_id: normalizeId(id), name: name.trim(), team, ticket } },
     });
     if (error) throw new Error(explain(error));
     if (!data.user || (data.user.identities && data.user.identities.length === 0)) throw new Error('이미 사용 중인 아이디입니다.');
     try { await temp.auth.signOut(); } catch (_) { /* 임시 연결 정리 실패는 무시 */ }
-    await callRpc('admin_mark_created', { target: data.user.id });
     return data.user;
   }
 
@@ -149,6 +144,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, signUp, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt, callRpc,
+    signIn, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();
