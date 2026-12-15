@@ -115,6 +115,20 @@
         </table>
       </div>
     </section>
+
+    <section class="panel" id="img-panel">
+      <h2>이미지 정리</h2>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">주간회의·안내 팝업에서 빼거나 지운 이미지는 저장 공간에 그대로 남습니다. 어떤 보고서·안내에도 쓰이지 않는 이미지만 골라 지웁니다.
+        (올린 지 24시간이 안 된 이미지는 누가 작성 중일 수 있어서 남겨 둡니다.)</p>
+      <div class="alert" id="img-alert" role="alert"></div>
+      <div class="toolbar" style="margin-bottom:12px">
+        <button class="btn btn-ghost btn-sm" id="img-check" type="button">사용 현황 확인</button>
+        <button class="btn btn-primary btn-sm" id="img-clean" type="button" hidden></button>
+        <button class="btn btn-ghost btn-sm" id="img-list-btn" type="button" hidden>지울 이미지 미리 보기</button>
+      </div>
+      <div id="img-summary"></div>
+      <div id="img-list" hidden style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"></div>
+    </section>
   </main>
 
   <script>
@@ -372,6 +386,121 @@
         $('#c-submit').disabled = false; $('#c-submit').textContent = '계정 만들기';
       }
     });
+  </script>
+
+  <script>
+    /* ---------------- 이미지 정리 ----------------
+     * 서버(admin_image_usage)가 '어디에도 쓰이지 않는 이미지'를 알려 주면,
+     * 관리자 권한으로 Storage에서 지웁니다 (100장씩 나눠서). */
+    (function () {
+      const el = (id) => document.getElementById(id);
+      const LABEL = { 'meeting-images': '주간회의 이미지', 'notice-images': '안내 팝업 이미지' };
+      const LIMIT = 1024 * 1024 * 1024; // 무료 요금제 저장 공간 1GB
+      const mb = (b) => (!b ? '0KB' : b >= 1024 * 1024 ? (b / 1024 / 1024).toFixed(1) + 'MB' : Math.max(1, Math.round(b / 1024)) + 'KB');
+      let targets = [], armed = false, armTimer = null;
+
+      function say(text, kind) { const a = el('img-alert'); a.textContent = text; a.className = text ? 'alert show ' + kind : 'alert'; }
+
+      function row(label, value, note) {
+        const d = document.createElement('div');
+        d.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 0;border-bottom:1px solid var(--slate-100);font-size:14px';
+        const b = document.createElement('b'); b.style.minWidth = '130px'; b.textContent = label;
+        const v = document.createElement('span'); v.textContent = value;
+        d.append(b, v);
+        if (note) { const n = document.createElement('span'); n.className = 'muted'; n.style.fontSize = '13px'; n.textContent = note; d.append(n); }
+        return d;
+      }
+
+      async function check() {
+        say('', ''); disarm();
+        el('img-check').disabled = true; el('img-check').textContent = '확인 중...';
+        el('img-list').hidden = true; el('img-list').innerHTML = '';
+        try {
+          const { data, error } = await AXAuth.client.rpc('admin_image_usage', { p_min_hours: 24 });
+          if (error) throw new Error(AXAuth.explain(error));
+          const list = data || [];
+          targets = list.filter((x) => x.cleanable);
+          const box = el('img-summary'); box.innerHTML = '';
+          const total = list.reduce((s, x) => s + Number(x.bytes), 0);
+          box.append(row('저장 공간', `${mb(total)} 사용 (무료 한도 1GB의 ${(total / LIMIT * 100).toFixed(1)}%)`));
+          Object.keys(LABEL).forEach((b) => {
+            const all = list.filter((x) => x.bucket === b);
+            const used = all.filter((x) => x.used), clean = all.filter((x) => x.cleanable);
+            const recent = all.length - used.length - clean.length;
+            const sz = (a) => mb(a.reduce((s, x) => s + Number(x.bytes), 0));
+            box.append(row(LABEL[b], `전체 ${all.length}장 (${sz(all)}) · 사용 중 ${used.length}장 · 정리 가능 ${clean.length}장 (${sz(clean)})`,
+              recent ? `최근 24시간 안에 올린 미사용 ${recent}장은 남겨 둠` : ''));
+          });
+          el('img-clean').hidden = targets.length === 0;
+          el('img-list-btn').hidden = targets.length === 0;
+          if (!targets.length) say('지울 이미지가 없습니다. 저장 공간이 깔끔합니다.', 'ok');
+          disarm();
+        } catch (e) { say(e.message, 'error'); }
+        finally { el('img-check').disabled = false; el('img-check').textContent = '사용 현황 다시 확인'; }
+      }
+
+      function disarm() {
+        armed = false; clearTimeout(armTimer);
+        el('img-clean').textContent = `안 쓰는 이미지 ${targets.length}장 지우기`;
+      }
+
+      async function showList() {
+        const box = el('img-list');
+        if (!box.hidden) { box.hidden = true; return; }
+        box.innerHTML = ''; box.hidden = false;
+        const shown = targets.slice(0, 60);
+        for (const b of Object.keys(LABEL)) {
+          const paths = shown.filter((x) => x.bucket === b).map((x) => x.path);
+          if (!paths.length) continue;
+          const { data } = await AXAuth.client.storage.from(b).createSignedUrls(paths, 600);
+          (data || []).forEach((d) => {
+            const t = shown.find((x) => x.path === d.path);
+            const fig = document.createElement('figure');
+            fig.style.cssText = 'margin:0;width:120px;font-size:11px;color:var(--slate-500)';
+            const img = document.createElement('img');
+            img.style.cssText = 'width:120px;height:90px;object-fit:cover;border:1px solid var(--slate-200);border-radius:6px;background:#f8fafc;display:block';
+            img.alt = ''; if (d.signedUrl) img.src = d.signedUrl;
+            const cap = document.createElement('figcaption');
+            cap.textContent = `${LABEL[b].replace(' 이미지', '')} · ${AXAuth.fmt(t.created_at, false)}`;
+            fig.append(img, cap); box.append(fig);
+          });
+        }
+        if (targets.length > shown.length) {
+          const more = document.createElement('p'); more.className = 'muted'; more.style.cssText = 'width:100%;font-size:13px;margin:4px 0 0';
+          more.textContent = `외 ${targets.length - shown.length}장`; box.append(more);
+        }
+      }
+
+      async function clean() {
+        if (!targets.length) return;
+        if (!armed) {
+          armed = true;
+          el('img-clean').textContent = `한 번 더 누르면 ${targets.length}장을 지웁니다 (되돌릴 수 없음)`;
+          armTimer = setTimeout(disarm, 5000);
+          return;
+        }
+        armed = false; clearTimeout(armTimer);
+        const btn = el('img-clean'); btn.disabled = true;
+        let done = 0, failed = 0;
+        try {
+          for (const b of Object.keys(LABEL)) {
+            const paths = targets.filter((x) => x.bucket === b).map((x) => x.path);
+            for (let i = 0; i < paths.length; i += 100) {
+              const chunk = paths.slice(i, i + 100);
+              btn.textContent = `지우는 중... (${done}/${targets.length})`;
+              const { data, error } = await AXAuth.client.storage.from(b).remove(chunk);
+              if (error) failed += chunk.length; else { done += (data || []).length; failed += chunk.length - (data || []).length; }
+            }
+          }
+        } finally { btn.disabled = false; }
+        await check();
+        say(failed ? `${done}장을 지웠고, ${failed}장은 지우지 못했습니다. 잠시 후 다시 시도해 주세요.` : `안 쓰는 이미지 ${done}장을 지웠습니다.`, failed ? 'warn' : 'ok');
+      }
+
+      el('img-check').addEventListener('click', check);
+      el('img-clean').addEventListener('click', clean);
+      el('img-list-btn').addEventListener('click', showList);
+    })();
   </script>
 </body>
 </html>
