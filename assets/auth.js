@@ -34,6 +34,8 @@
     if (/Database error saving new user|signup disabled/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
     if (/Signups not allowed/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
     if (/admin only/i.test(m)) return '관리자만 할 수 있습니다.';
+    if (/use account page/i.test(m)) return '본인 비밀번호는 [내 정보]에서 바꿔 주세요.';
+    if (/member not found/i.test(m)) return '회원을 찾을 수 없습니다.';
     if (/rate limit|too many/i.test(m)) return '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.';
     if (/Failed to fetch|NetworkError/i.test(m)) return '서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
     return m || '알 수 없는 오류가 발생했습니다.';
@@ -113,6 +115,21 @@
     await callRpc('record_password_change');
   }
 
+  // 관리자: 회원 비밀번호를 임시 비밀번호로 초기화 (그 회원은 다른 기기에서 로그아웃되고, 다음 로그인 때 새 비밀번호로 바꿔야 함)
+  async function adminResetPassword(targetId, tempPassword) {
+    if (String(tempPassword || '').length < 6) throw new Error('임시 비밀번호는 6자 이상이어야 합니다.');
+    const { error } = await callRpc('admin_reset_password', { target: targetId, new_password: tempPassword });
+    if (error) throw new Error(explain(error));
+  }
+
+  // 읽기 쉬운 임시 비밀번호 (헷갈리는 글자 0·O·1·l·I 제외)
+  function makeTempPassword() {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const buf = new Uint32Array(8);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (n) => chars[n % chars.length]).join('');
+  }
+
   async function signOut() {
     await client.auth.signOut();
   }
@@ -120,9 +137,14 @@
   // 로그인하지 않았으면 로그인 페이지로 보냅니다. 돌아올 주소를 함께 넘깁니다.
   async function requireLogin() {
     const profile = await getProfile();
+    const page = location.pathname.split('/').pop() || 'index.html';
     if (!profile) {
-      const back = location.pathname.split('/').pop() || 'index.html';
-      location.replace(`./login.html?next=${encodeURIComponent(back)}`);
+      location.replace(`./login.html?next=${encodeURIComponent(page)}`);
+      return null;
+    }
+    // 관리자가 비밀번호를 초기화했으면 새 비밀번호로 바꾸기 전까지 [내 정보]로 보냅니다.
+    if (profile.must_change_password && page !== 'account.html') {
+      location.replace(`./account.html?next=${encodeURIComponent(page)}`);
       return null;
     }
     return profile;
@@ -144,6 +166,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, validateNew, adminCreateUser, changePassword, signOut, requireLogin, safeNext, fmt, callRpc,
+    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();

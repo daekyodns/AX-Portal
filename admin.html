@@ -83,6 +83,20 @@
       </div>
     </section>
 
+    <section class="panel" id="manage" hidden>
+      <h2 id="manage-title"></h2>
+      <div class="alert" id="reset-alert" role="alert"></div>
+      <form class="form-row" id="reset-form" novalidate autocomplete="off" style="grid-template-columns: minmax(0, 320px) auto auto 1fr">
+        <div class="field">
+          <label for="r-pw">임시 비밀번호</label>
+          <input class="input" id="r-pw" type="text" autocomplete="off" spellcheck="false" placeholder="6자 이상" />
+        </div>
+        <button class="btn btn-ghost" id="r-gen" type="button">자동 생성</button>
+        <button class="btn btn-primary" id="r-submit" type="submit">비밀번호 초기화</button>
+      </form>
+      <p class="muted" id="manage-note" style="margin:10px 0 0;font-size:13px">초기화하면 그 회원은 다른 기기에서 모두 로그아웃되고, 임시 비밀번호로 로그인한 뒤 새 비밀번호로 바꿔야 포털을 쓸 수 있습니다.</p>
+    </section>
+
     <section class="panel">
       <h2 id="log-title">최근 로그인 기록 (전체)</h2>
       <div class="toolbar"><button class="btn btn-ghost btn-sm" id="log-all" type="button" hidden>전체 기록 보기</button></div>
@@ -161,14 +175,46 @@
           badge(m.role === 'admin' ? '관리자' : '회원', m.role),
           m.created_by ? badge('관리자 생성', 'by-admin') : badge('본인 가입', 'self'),
           fmt(m.created_at), fmt(m.last_login_at), `${counts[m.id] || 0}회`,
-          m.password_changed_at ? fmt(m.password_changed_at) : '변경 안 함',
+          pwStatus(m, true),
         ], () => { selected = selected === m.id ? null : m.id; renderMembers(); renderLogs(); });
         if (selected === m.id) row.classList.add('selected');
         body.append(row);
       });
     }
 
+    // 비밀번호 상태: 초기화 후 아직 안 바꿨으면 '변경 대기'
+    function pwStatus(m, asBadge) {
+      if (m.must_change_password) {
+        const t = '초기화됨 · 변경 대기';
+        return asBadge ? badge(t, 'by-admin') : t;
+      }
+      return m.password_changed_at ? fmt(m.password_changed_at) : (asBadge ? '변경 안 함' : '');
+    }
+
+    let resetArmed = false, resetTimer = null, lastManaged = null;
+    function disarmReset() {
+      resetArmed = false; clearTimeout(resetTimer);
+      $('#r-submit').textContent = '비밀번호 초기화';
+    }
+
+    // 회원을 고르면 그 회원 관리(비밀번호 초기화) 칸을 보여 줍니다.
+    function renderManage() {
+      const m = members.find((x) => x.id === selected);
+      $('#manage').hidden = !m;
+      disarmReset();
+      if (!m) return;
+      if (m.id !== lastManaged) { $('#reset-alert').className = 'alert'; $('#r-pw').value = ''; lastManaged = m.id; }
+      $('#manage-title').textContent = `${m.name || m.login_id}(${m.login_id}) 님 관리`;
+      const isMe = m.id === me.id;
+      $('#r-pw').disabled = isMe; $('#r-gen').disabled = isMe; $('#r-submit').disabled = isMe;
+      const last = m.password_reset_at ? ` · 마지막 초기화: ${fmt(m.password_reset_at)}` : '';
+      $('#manage-note').textContent = isMe
+        ? '본인 비밀번호는 [내 정보]에서 바꿔 주세요.'
+        : '초기화하면 그 회원은 다른 기기에서 모두 로그아웃되고, 임시 비밀번호로 로그인한 뒤 새 비밀번호로 바꿔야 포털을 쓸 수 있습니다.' + last;
+    }
+
     function renderLogs() {
+      renderManage();
       const byId = Object.fromEntries(members.map((m) => [m.id, m]));
       const body = $('#logs'); body.innerHTML = '';
       const sel = selected && byId[selected];
@@ -187,7 +233,7 @@
       const head = ['아이디', '이름', '소속', '권한', '가입 방식', '가입일', '최근 로그인', '로그인 횟수', '비밀번호 변경'];
       const lines = filtered().map((m) => [
         m.login_id, m.name, m.team, m.role === 'admin' ? '관리자' : '회원', m.created_by ? '관리자 생성' : '본인 가입',
-        fmt(m.created_at), fmt(m.last_login_at), counts[m.id] || 0, m.password_changed_at ? fmt(m.password_changed_at) : '',
+        fmt(m.created_at), fmt(m.last_login_at), counts[m.id] || 0, pwStatus(m, false),
       ]);
       const csv = [head, ...lines].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
       const a = document.createElement('a');
@@ -215,6 +261,38 @@
     $('#q').addEventListener('input', renderMembers);
     $('#f-team').addEventListener('change', renderMembers);
     $('#csv').addEventListener('click', downloadCsv);
+    $('#r-gen').addEventListener('click', () => { $('#r-pw').value = AXAuth.makeTempPassword(); disarmReset(); });
+    $('#r-pw').addEventListener('input', disarmReset);
+
+    // 실수 방지: 버튼을 한 번 더 눌러야 초기화됩니다 (5초 안에)
+    $('#reset-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const box = $('#reset-alert');
+      const m = members.find((x) => x.id === selected);
+      if (!m) return;
+      const pw = $('#r-pw').value.trim();
+      if (pw.length < 6) { box.textContent = '임시 비밀번호를 6자 이상 입력하거나 [자동 생성]을 눌러 주세요.'; box.className = 'alert show error'; return; }
+      if (!resetArmed) {
+        resetArmed = true;
+        $('#r-submit').textContent = '한 번 더 누르면 초기화';
+        resetTimer = setTimeout(disarmReset, 5000);
+        return;
+      }
+      disarmReset();
+      $('#r-submit').disabled = true; $('#r-submit').textContent = '초기화 중...';
+      try {
+        await AXAuth.adminResetPassword(m.id, pw);
+        box.textContent = `'${m.login_id}' 님의 비밀번호를 임시 비밀번호 「${pw}」(으)로 초기화했습니다. 이 임시 비밀번호를 회원에게 직접 알려 주세요.`;
+        box.className = 'alert show ok';
+        $('#r-pw').value = '';
+        await load();
+      } catch (err) {
+        box.textContent = err.message; box.className = 'alert show error';
+      } finally {
+        $('#r-submit').disabled = false; $('#r-submit').textContent = '비밀번호 초기화';
+      }
+    });
+
     $('#log-all').addEventListener('click', () => { selected = null; renderMembers(); renderLogs(); });
 
     $('#create-form').addEventListener('submit', async (e) => {

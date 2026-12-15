@@ -46,8 +46,14 @@
     const alertBox = $('#alert');
     const show = (msg, kind = 'error') => { alertBox.textContent = msg; alertBox.className = `alert show ${kind}`; };
 
+    // 로그인 후 갈 곳: 비밀번호 초기화된 회원은 [내 정보]에서 새 비밀번호부터 정합니다.
+    function destination(p) {
+      const next = AXAuth.safeNext(p.role === 'admin' ? './admin.html' : './index.html');
+      return p.must_change_password ? `./account.html?next=${encodeURIComponent(next.slice(2))}` : next;
+    }
+
     // 이미 로그인되어 있으면 바로 이동
-    AXAuth.getProfile().then((p) => { if (p) location.replace(AXAuth.safeNext(p.role === 'admin' ? './admin.html' : './index.html')); });
+    AXAuth.getProfile().then((p) => { if (p) location.replace(destination(p)); });
 
     $('#form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -56,7 +62,7 @@
       $('#submit').disabled = true; $('#submit').textContent = '확인 중...';
       try {
         const profile = await AXAuth.signIn(id, pw);
-        location.replace(AXAuth.safeNext(profile && profile.role === 'admin' ? './admin.html' : './index.html'));
+        location.replace(profile ? destination(profile) : './index.html');
       } catch (err) {
         show(err.message);
         $('#submit').disabled = false; $('#submit').textContent = '로그인';
