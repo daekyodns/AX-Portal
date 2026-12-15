@@ -34,6 +34,7 @@
   <script src="./assets/auth.js"></script>
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
+  <script src="./assets/meeting-images.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -176,7 +177,7 @@
     const item = findItem(fresh, id);
     if (!item) return false;
     return (entry.changes || []).every((c) => {
-      const cur = c.field === 'path' ? item.path.join(' > ') : (item[c.field] || '');
+      const cur = c.field === 'path' ? item.path.join(' > ') : c.field === 'images' ? MeetingImages.asText(item.images) : (item[c.field] || '');
       return cur === (c.before || '');
     });
   }
@@ -185,7 +186,7 @@
   function teamSummary(doc) {
     if (!doc) return { total: 0, filled: 0, editors: 0, last: null, written: false };
     const tasks = doc.sections.flatMap((s) => s.tasks);
-    const filled = tasks.filter((t) => t.content.trim()).length;
+    const filled = tasks.filter((t) => t.content.trim() || t.images?.length).length;
     return { total: tasks.length, filled, editors: new Set(doc.history.map((h) => who(h.by))).size, last: doc.history[0] || null, written: filled > 0 };
   }
   /** 한 주의 전체 팀 작성 현황 */
@@ -198,10 +199,13 @@
    *  일반 줄      → "• 굵은 제목"   ('_' 앞까지 굵게, 뒤는 보통 글씨)
    *  '-' 로 시작 → "  - 세부 항목" (들여쓰기, 회색)
    * ------------------------------------------------------------ */
-  function ContentView({ text, compact, range }) {
+  function ContentView({ text, compact, range, images }) {
     const all = (text || '').split('\n').filter((l) => l.trim());
-    if (!all.length) return <span className="text-slate-300">—</span>;
-    const lines = range ? all.slice(range[0], range[1]) : all; // 인쇄 시 긴 내용을 쪽 단위로 나눠 그림
+    const hasImg = !!(images && images.length);
+    if (!all.length && !hasImg) return <span className="text-slate-300">—</span>;
+    const [from, to] = range || [0, Infinity];  // 인쇄 시 긴 내용을 쪽 단위로 나눠 그림 (이미지 묶음 = 마지막 한 덩어리)
+    const lines = all.slice(from, to);
+    const showImg = hasImg && from <= all.length && to > all.length;
     return (
       <div data-blocks="" className={compact ? 'space-y-0.5 text-[13px]' : 'space-y-1 text-sm'}>
         {lines.map((raw, i) => {
@@ -222,6 +226,7 @@
             </div>
           );
         })}
+        {showImg && <MeetingImages.Strip images={images} size={compact ? 110 : 140} />}
       </div>
     );
   }
@@ -252,7 +257,9 @@
 
   /* ---------------- 수정 이력 패널 ---------------- */
   const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', copy: '지난주 불러오기', import: '기존 파일 반영' };
-  const FIELD_LABEL = { name: '추진업무', content: '세부내용', note: '비고' };
+  const FIELD_LABEL = { name: '추진업무', content: '세부내용', note: '비고', images: '이미지' };
+  const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
+
 
   /** 줄 단위 비교: 바뀐 줄만 +/-로 보여주고, 변경 없는 줄은 '…'로 접습니다. */
   function diffLines(before = '', after = '') {
@@ -321,10 +328,12 @@
 
   /* ---------------- 주간 표 (PPT 양식) ---------------- */
   function TaskRow({ section, task, first, rowSpan, readOnly, editing, onEdit, onCancel, onSave, onDelete, onHistory, onRename }) {
-    const [draft, setDraft] = useState({ name: task.name, content: task.content, note: task.note });
+    const [draft, setDraft] = useState({ name: task.name, content: task.content, note: task.note, images: task.images || [] });
+    const contentRef = useRef(null);
+    const cancelEdit = () => { MeetingImages.discard(draft.images.filter((i) => i.fresh).map((i) => i.path)); onCancel(); };
     const [confirmDel, setConfirmDel] = useState(false);
     const [nameDraft, setNameDraft] = useState(null); // null = 보기, 문자열 = 추진업무 이름 수정 중
-    useEffect(() => { if (editing) setDraft({ name: task.name, content: task.content, note: task.note }); }, [editing]);
+    useEffect(() => { if (editing) setDraft({ name: task.name, content: task.content, note: task.note, images: task.images || [] }); }, [editing]);
     const finishRename = () => {
       if (nameDraft === null) return;
       const v = nameDraft.trim();
@@ -359,15 +368,16 @@
         <td className="border border-slate-300 px-3 py-2.5">
           {editing ? (
             <div>
-              <textarea autoFocus rows={Math.max(4, draft.content.split('\n').length + 1)} value={draft.content}
+              <textarea ref={contentRef} autoFocus rows={Math.max(4, draft.content.split('\n').length + 1)} value={draft.content}
                 onChange={(e) => setDraft({ ...draft, content: e.target.value })}
                 placeholder={'핵심 업무 제목_ 간단한 설명\n- 세부 항목\n- 세부 항목'}
                 className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
               <p className="mt-1 text-[11px] text-slate-400">한 줄 = 굵은 항목(• ) · 줄 앞에 <b>-</b> 를 붙이면 세부 항목 · <b>_</b> 앞까지 굵게 표시</p>
+              <MeetingImages.Editor kind="hq" images={draft.images} pasteTarget={contentRef} onChange={(imgs) => setDraft((d) => ({ ...d, images: imgs }))} />
             </div>
           ) : (
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1"><ContentView text={task.content} /></div>
+              <div className="min-w-0 flex-1"><ContentView text={task.content} images={task.images} /></div>
               {!readOnly && (
                 <div className="no-print flex shrink-0 gap-0.5 transition md:opacity-0 md:group-hover:opacity-100">
                   <button onClick={onEdit} title="수정" className="rounded p-1.5 text-slate-400 hover:bg-navy-50 hover:text-navy-700"><Icon name="Pencil" className="h-4 w-4" /></button>
@@ -390,7 +400,7 @@
           )}
           {editing && (
             <div className="mt-2 flex justify-end gap-2">
-              <Btn onClick={onCancel}>취소</Btn>
+              <Btn onClick={cancelEdit}>취소</Btn>
               <Btn variant="primary" onClick={() => onSave(draft)}><Icon name="Save" className="h-4 w-4" /> 저장</Btn>
             </div>
           )}
@@ -647,7 +657,7 @@
     const info = weekInfo(weekKey);
     const units = [];
     if (teamSummary(doc).written) doc.sections.forEach((s) => (s.tasks.length ? s.tasks.forEach((t) => units.push({ s, t })) : units.push({ s, t: null })));
-    const count = (t) => (t ? (t.content || '').split('\n').filter((l) => l.trim()).length : 0);
+    const count = (t) => (t ? (t.content || '').split('\n').filter((l) => l.trim()).length + (t.images?.length ? 1 : 0) : 0);
     return {
       key: team.id, name: `${team.name} · ${info.full}`, units,
       blockCount: (u) => count(units[u].t),
@@ -684,7 +694,7 @@
                     <td className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800">
                       <span className="break-keep">{t.name}</span>{p.from > 0 && <span className="block text-[11px] font-medium text-slate-400">(이어서)</span>}
                     </td>
-                    <td className="border border-slate-300 px-3 py-2.5"><ContentView text={t.content} compact range={[p.from, p.to]} /></td>
+                    <td className="border border-slate-300 px-3 py-2.5"><ContentView text={t.content} images={t.images} compact range={[p.from, p.to]} /></td>
                     <td className="border border-slate-300 px-2 py-2.5 text-sm text-slate-700"><span className="whitespace-pre-wrap">{p.from === 0 ? t.note : ''}</span></td>
                   </tr>
                 );
@@ -828,10 +838,11 @@
         const changes = ['name', 'content', 'note']
           .filter((f) => (d[f] || '').trim() !== (t[f] || '').trim())
           .map((f) => ({ field: f, before: t[f], after: d[f].trim() }));
+        if (!sameImages(t.images, d.images)) changes.push({ field: 'images', before: MeetingImages.asText(t.images), after: MeetingImages.asText(d.images) });
         if (!changes.length) { setEditingId(null); return; }
         const ok = await commit((n) => {
           const tt = n.sections.find((x) => x.id === s.id).tasks.find((x) => x.id === t.id);
-          changes.forEach((c) => { tt[c.field] = c.after; });
+          changes.forEach((c) => { if (c.field === 'images') tt.images = MeetingImages.clean(d.images); else tt[c.field] = c.after; });
           tt.updatedBy = by(); tt.updatedAt = new Date().toISOString();
         }, { action: 'edit', section: s.name, target: d.name.trim() || t.name, taskId: t.id, changes });
         if (ok) { setEditingId(null); setToast('저장되었습니다.'); }
@@ -866,7 +877,7 @@
         const fresh = makeTeamWeek(weekKey, teamId, prevDoc);
         fresh.sections.forEach((s, si) => s.tasks.forEach((t, ti) => {
           const src = prevDoc.sections[si].tasks[ti];
-          t.content = src.content; t.note = src.note; t.updatedBy = by(); t.updatedAt = new Date().toISOString();
+          t.content = src.content; t.note = src.note; t.images = src.images || []; t.updatedBy = by(); t.updatedAt = new Date().toISOString();
         }));
         n.sections = fresh.sections;
       }, { action: 'copy', target: `${weekInfo(prevDoc.weekKey).label} 내용`, changes: [] });

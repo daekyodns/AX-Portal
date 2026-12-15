@@ -34,6 +34,7 @@
   <script src="./assets/auth.js"></script>
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
+  <script src="./assets/meeting-images.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -150,14 +151,14 @@
     const item = findItem(fresh, id);
     if (!item) return false;
     return (entry.changes || []).every((c) => {
-      const cur = c.field === 'path' ? item.path.join(' > ') : (item[c.field] || '');
+      const cur = c.field === 'path' ? item.path.join(' > ') : c.field === 'images' ? MeetingImages.asText(item.images) : (item[c.field] || '');
       return cur === (c.before || '');
     });
   }
 
   function docSummary(doc) {
     if (!doc) return { total: 0, filled: 0, editors: 0, last: null, written: false };
-    const filled = doc.rows.filter((r) => r.content.trim()).length;
+    const filled = doc.rows.filter((r) => r.content.trim() || r.images?.length).length;
     return { total: doc.rows.length, filled, editors: new Set(doc.history.map((h) => who(h.by))).size, last: doc.history[0] || null, written: filled > 0 };
   }
   const weekSummary = (map = {}) => ({ written: UNITS.filter((u) => docSummary(map[u.id]).written).length, count: UNITS.length });
@@ -177,9 +178,10 @@
     return <>{parts}{red >= 0 && <span className="font-semibold text-red-600">{text.slice(red)}</span>}</>;
   }
 
-  function ContentView({ text, compact, range }) {
+  function ContentView({ text, compact, range, images }) {
     const lines = (text || '').split('\n');
-    if (!lines.some((l) => l.trim())) return <span className="text-slate-300">—</span>;
+    const hasImg = !!(images && images.length);
+    if (!lines.some((l) => l.trim()) && !hasImg) return <span className="text-slate-300">—</span>;
     const blocks = [];
     lines.forEach((raw) => {
       const t = raw.trim();
@@ -192,11 +194,14 @@
       }
       blocks.push({ type: 'line', raw, t });
     });
+    if (!lines.some((l) => l.trim())) blocks.length = 0;
+    if (hasImg) blocks.push({ type: 'images' }); // 이미지 묶음 = 마지막 한 덩어리
     const shown = range ? blocks.slice(range[0], range[1]) : blocks; // 인쇄 시 긴 내용을 쪽 단위로 나눠 그림
     return (
       <div data-blocks="" className={`${compact ? 'text-[13px]' : 'text-sm'} leading-relaxed text-slate-700`}>
         {shown.map((b, i) => {
           if (b.type === 'gap') return <div key={i} className="h-2" />;
+          if (b.type === 'images') return <MeetingImages.Strip key={i} images={images} size={compact ? 110 : 140} />;
           if (b.type === 'table') return (
             <table key={i} className="my-1.5 ml-4 border-collapse text-xs">
               <tbody>
@@ -246,7 +251,9 @@
 
   /* ---------------- 수정 이력 ---------------- */
   const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', move: '순서 변경', rename: '구분 이름 변경', copy: '지난주 불러오기', import: '기존 파일 반영' };
-  const FIELD_LABEL = { path: '구분', content: '중점 추진 업무', note: '비고' };
+  const FIELD_LABEL = { path: '구분', content: '중점 추진 업무', note: '비고', images: '이미지' };
+  const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
+
 
   function diffLines(before = '', after = '') {
     const a = (before || '').split('\n'), b = (after || '').split('\n');
@@ -359,7 +366,9 @@
   function Row({ row, index, count, cells, depth, readOnly, editing, actions, setEditingId }) {
     const [draft, setDraft] = useState(null);
     const [confirmDel, setConfirmDel] = useState(false);
-    useEffect(() => { setDraft(editing ? { path: pathText(row.path), content: row.content, note: row.note } : null); }, [editing]);
+    useEffect(() => { setDraft(editing ? { path: pathText(row.path), content: row.content, note: row.note, images: row.images || [] } : null); }, [editing]);
+    const contentRef = useRef(null);
+    const cancelEdit = () => { if (draft) MeetingImages.discard(draft.images.filter((i) => i.fresh).map((i) => i.path)); setEditingId(null); };
     const iconBtn = 'rounded p-1.5 text-slate-400 hover:bg-navy-50 hover:text-navy-700 disabled:opacity-30 disabled:hover:bg-transparent';
     return (
       <tr className={`align-top ${editing ? 'bg-amber-50/40' : 'group hover:bg-slate-50/60'}`}>
@@ -372,22 +381,23 @@
                 <input value={draft.path} onChange={(e) => setDraft({ ...draft, path: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
               </label>
-              <textarea autoFocus rows={Math.max(5, draft.content.split('\n').length + 1)} value={draft.content}
+              <textarea ref={contentRef} autoFocus rows={Math.max(5, draft.content.split('\n').length + 1)} value={draft.content}
                 onChange={(e) => setDraft({ ...draft, content: e.target.value })}
                 placeholder={'◇ 핵심 업무\n- 세부 내용\n→ 하위 내용\n✓ 체크 항목'}
                 className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2 font-sans text-sm leading-relaxed focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
               <p className="text-[11px] leading-relaxed text-slate-400">
                 <b>◇</b> 제목 · <b>-</b> 1단 · <b>→</b> 2단 · <b>∙</b> 3단 · <b>✓</b> 체크 · <b>※</b> 뒤는 빨간색 · <b>**굵게**</b> · <b>| 칸 | 칸 |</b> 작은 표
               </p>
+              <MeetingImages.Editor kind="golf" images={draft.images} pasteTarget={contentRef} onChange={(imgs) => setDraft((d) => ({ ...d, images: imgs }))} />
               <div className="flex justify-end gap-2">
-                <Btn onClick={() => setEditingId(null)}>취소</Btn>
+                <Btn onClick={cancelEdit}>취소</Btn>
                 <Btn variant="primary" onClick={() => actions.saveRow(row, draft)}><Icon name="Save" className="h-4 w-4" /> 저장</Btn>
               </div>
             </div>
           ) : (
             <>
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1"><ContentView text={row.content} compact={readOnly} /></div>
+                <div className="min-w-0 flex-1"><ContentView text={row.content} images={row.images} compact={readOnly} /></div>
                 {!readOnly && (
                   <div className="no-print flex shrink-0 flex-wrap justify-end gap-0.5 transition md:absolute md:right-1.5 md:top-1.5 md:rounded-lg md:bg-white md:p-0.5 md:opacity-0 md:shadow-sm md:ring-1 md:ring-slate-200 md:group-hover:opacity-100">
                     <button onClick={() => setEditingId(row.id)} title="수정" className={iconBtn}><Icon name="Pencil" className="h-4 w-4" /></button>
@@ -628,12 +638,13 @@
   /* ---------------- 인쇄용 보고서 (미리보기 = 출력물) ----------------
    * 화면의 표와 같은 모양으로, A4 가로 쪽에 맞춰 나눠 그립니다.
    * ------------------------------------------------------------------ */
-  function blockCountOf(text) {
+  function blockCountOf(text, images) {
+    const extra = images?.length ? 1 : 0;
     const lines = (text || '').split('\n');
-    if (!lines.some((l) => l.trim())) return 0;
+    if (!lines.some((l) => l.trim())) return extra;
     let n = 0, inTable = false;
     lines.forEach((l) => { const t = l.trim(); if (t.startsWith('|')) { if (!inTable) n++; inTable = true; } else { n++; inTable = false; } });
-    return n;
+    return n + extra;
   }
   function printReport(unit, doc, weekKey) {
     const info = weekInfo(weekKey);
@@ -642,7 +653,7 @@
     const labelW = D === 1 ? 'w-[9%]' : D === 2 ? 'w-[7%]' : 'w-[6%]';
     return {
       key: unit.id, name: `${unit.name} · ${info.full}`, units: rows,
-      blockCount: (u) => blockCountOf(rows[u].content),
+      blockCount: (u) => blockCountOf(rows[u].content, rows[u].images),
       renderHead: () => (
         <div className="mb-3 flex items-end justify-between gap-4 border-b-2 border-slate-500 pb-2">
           <div>
@@ -675,7 +686,7 @@
                 return (
                   <tr key={i} data-unit={p.u} className="align-top">
                     {cells[i].map((c) => <LabelCell key={c.level} cell={c} depth={D} readOnly />)}
-                    <td className="border border-slate-500 px-3 py-2.5"><ContentView text={r.content} compact range={[p.from, p.to]} /></td>
+                    <td className="border border-slate-500 px-3 py-2.5"><ContentView text={r.content} images={r.images} compact range={[p.from, p.to]} /></td>
                     <td className="border border-slate-500 px-2 py-2.5 text-sm text-slate-700"><span className="whitespace-pre-wrap">{p.from === 0 ? <Inline text={r.note || ''} /> : null}</span></td>
                   </tr>
                 );
@@ -819,10 +830,11 @@
         if (pathText(path) !== pathText(row.path)) changes.push({ field: 'path', before: pathText(row.path), after: pathText(path) });
         if (d.content.replace(/\s+$/, '') !== row.content.replace(/\s+$/, '')) changes.push({ field: 'content', before: row.content, after: d.content.replace(/\s+$/, '') });
         if (d.note.trim() !== row.note.trim()) changes.push({ field: 'note', before: row.note, after: d.note.trim() });
+        if (!sameImages(row.images, d.images)) changes.push({ field: 'images', before: MeetingImages.asText(row.images), after: MeetingImages.asText(d.images) });
         if (!changes.length) { setEditingId(null); return; }
         const ok = await commit((n) => {
           const r = n.rows.find((x) => x.id === row.id);
-          r.path = path; r.content = d.content.replace(/\s+$/, ''); r.note = d.note.trim(); touch(r);
+          r.path = path; r.content = d.content.replace(/\s+$/, ''); r.note = d.note.trim(); r.images = MeetingImages.clean(d.images); touch(r);
         }, { action: 'edit', target: pathText(path), rowId: row.id, changes });
         if (ok) { setEditingId(null); setToast('저장되었습니다.'); }
       },

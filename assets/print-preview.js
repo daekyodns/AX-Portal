@@ -156,6 +156,9 @@
     const [pages, setPages] = useState(null);      // [{ report, page, index, total }]
     const [fits, setFits] = useState({});          // 페이지별 축소 비율 (넘치는 페이지만)
     const [view, setView] = useState({ scale: 1, left: 0 });
+    const [imgWait, setImgWait] = useState(0);     // 아직 불러오는 중인 이미지 수 (다 불러와야 인쇄)
+    const readyRef = useRef(false);
+    const doPrint = () => { if (readyRef.current) window.print(); };
     const measureRef = useRef(null);
     const pageRefs = useRef([]);
 
@@ -167,7 +170,7 @@
       document.head.append(pageStyle);
       const onKey = (e) => {
         if (e.key === 'Escape') onClose();
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); window.print(); }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); doPrint(); }
       };
       document.addEventListener('keydown', onKey);
       return () => {
@@ -229,13 +232,28 @@
       if (Object.keys(next).length) setFits(next);
     }, [pages]);
 
+    // 이미지가 모두 불러와졌는지 확인 (안 그러면 빈 칸으로 인쇄될 수 있음)
+    useEffect(() => {
+      if (!pages) return;
+      const check = () => {
+        const stage = document.querySelector('#pp-root .pp-stage');
+        if (!stage) return;
+        const n = stage.querySelectorAll('[data-img-pending]').length + [...stage.querySelectorAll('img')].filter((i) => !i.complete).length;
+        readyRef.current = n === 0;
+        setImgWait(n);
+      };
+      check();
+      const t = setInterval(check, 300);
+      return () => clearInterval(t);
+    }, [pages]);
+
     const toolbar = h('div', { className: 'pp-toolbar' },
       h('b', null, '인쇄 미리보기'),
       h('span', null, title),
-      pages && h('span', { className: 'pp-hint' }, `A4 가로 · ${pages.length}쪽 · 이 화면 그대로 인쇄됩니다`),
+      pages && h('span', { className: 'pp-hint' }, `A4 가로 · ${pages.length}쪽 · 이 화면 그대로 인쇄됩니다${imgWait ? ` · 이미지 불러오는 중(${imgWait})` : ''}`),
       h('span', { className: 'pp-sp' }),
       h('span', { className: 'pp-hint' }, '인쇄 창에서 배율은 "기본값(100%)"으로 두세요'),
-      h('button', { className: 'pp-btn primary', disabled: !pages, onClick: () => window.print() }, '인쇄하기'),
+      h('button', { className: 'pp-btn primary', disabled: !pages || imgWait > 0, onClick: doPrint }, imgWait > 0 ? '이미지 불러오는 중...' : '인쇄하기'),
       h('button', { className: 'pp-btn', onClick: onClose }, '닫기'));
 
     let body;
