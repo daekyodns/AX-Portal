@@ -22,6 +22,16 @@
   const PX_PER_MM = 96 / 25.4;
   const PAGE_W_MM = 297, PAGE_H_MM = 209.6, MARGIN_MM = 10, FOOT_MM = 6;
   const SAFETY = 6; // px, 반올림 오차 여유
+  // PDF·PPT 내려받기 (assets/export-doc.js) — 이 파일과 같은 폴더에서 필요할 때만 불러옵니다.
+  const EXPORT_SRC = (document.currentScript && document.currentScript.src || './assets/print-preview.js').replace(/print-preview\.js(\?.*)?$/, 'export-doc.js');
+  let exportLoad = null;
+  const loadExport = () => (exportLoad ||= new Promise((ok, fail) => {
+    if (window.AXExport) return ok();
+    const s = document.createElement('script');
+    s.src = EXPORT_SRC; s.onload = ok;
+    s.onerror = () => { exportLoad = null; fail(new Error('내려받기 기능을 불러오지 못했습니다.')); };
+    document.head.append(s);
+  }));
 
   const CSS = `
   #pp-root { position: fixed; inset: 0; z-index: 2000; background: #525659; overflow: auto; }
@@ -157,6 +167,19 @@
     const [fits, setFits] = useState({});          // 페이지별 축소 비율 (넘치는 페이지만)
     const [view, setView] = useState({ scale: 1, left: 0 });
     const [imgWait, setImgWait] = useState(0);     // 아직 불러오는 중인 이미지 수 (다 불러와야 인쇄)
+    const [busy, setBusy] = useState('');          // '' | 'pdf' | 'pptx' (내려받기 만드는 중)
+    const [err, setErr] = useState('');
+    const download = async (kind) => {
+      if (busy || !readyRef.current) return;
+      setBusy(kind); setErr('');
+      try {
+        await loadExport();
+        await window.AXExport[kind](pageRefs.current.filter(Boolean), title);
+      } catch (e) {
+        console.error(e);
+        setErr(e.message || '파일을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      } finally { setBusy(''); }
+    };
     const readyRef = useRef(false);
     const doPrint = () => { if (readyRef.current) window.print(); };
     const measureRef = useRef(null);
@@ -248,12 +271,15 @@
     }, [pages]);
 
     const toolbar = h('div', { className: 'pp-toolbar' },
-      h('b', null, '인쇄 미리보기'),
+      h('b', null, '인쇄 미리보기 · 내려받기'),
       h('span', null, title),
       pages && h('span', { className: 'pp-hint' }, `A4 가로 · ${pages.length}쪽 · 이 화면 그대로 인쇄됩니다${imgWait ? ` · 이미지 불러오는 중(${imgWait})` : ''}`),
       h('span', { className: 'pp-sp' }),
+      err && h('span', { className: 'pp-hint', style: { color: '#fca5a5' } }, err),
       h('span', { className: 'pp-hint' }, '인쇄 창에서 배율은 "기본값(100%)"으로 두세요'),
-      h('button', { className: 'pp-btn primary', disabled: !pages || imgWait > 0, onClick: doPrint }, imgWait > 0 ? '이미지 불러오는 중...' : '인쇄하기'),
+      h('button', { className: 'pp-btn', disabled: !pages || imgWait > 0 || !!busy, onClick: () => download('pdf') }, busy === 'pdf' ? 'PDF 만드는 중...' : 'PDF 다운로드'),
+      h('button', { className: 'pp-btn', disabled: !pages || imgWait > 0 || !!busy, onClick: () => download('pptx') }, busy === 'pptx' ? 'PPT 만드는 중...' : 'PPT 다운로드'),
+      h('button', { className: 'pp-btn primary', disabled: !pages || imgWait > 0 || !!busy, onClick: doPrint }, imgWait > 0 ? '이미지 불러오는 중...' : '인쇄하기'),
       h('button', { className: 'pp-btn', onClick: onClose }, '닫기'));
 
     let body;
