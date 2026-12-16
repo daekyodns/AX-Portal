@@ -11,7 +11,8 @@
  */
 (function () {
   const LIBS = {
-    html2canvas: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+    // html2canvas-pro: 원본 html2canvas 보다 글자 위치(기준선)가 정확합니다 (전역 이름은 같은 html2canvas)
+    html2canvas: 'https://cdn.jsdelivr.net/npm/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js',
     jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
     pptx: 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
   };
@@ -157,7 +158,20 @@
     els.forEach((el) => {
       const cs = css(el), r = el.getBoundingClientRect();
       const bw = parseFloat(cs.borderBottomWidth) || 0;
-      if (bw && cs.borderBottomStyle !== 'none' && r.width > 20) {
+      // 색이 칠해진 상자·테두리 상자 (대시보드 카드, 막대 등) → 도형
+      const bg = hex(cs.backgroundColor);
+      const boxed = ['Top', 'Right', 'Bottom', 'Left'].every((s) => (parseFloat(cs[`border${s}Width`]) || 0) > 0 && cs[`border${s}Style`] !== 'none');
+      if ((bg && bg !== 'FFFFFF') || boxed) {
+        if (r.width > 1 && r.height > 1 && !el.classList.contains('pp-page')) {
+          const radius = parseFloat(cs.borderTopLeftRadius) || 0;
+          slide.addShape(radius > 2 ? 'roundRect' : 'rect', {
+            x: (r.left - origin.left) * k, y: (r.top - origin.top) * k, w: r.width * k, h: r.height * k,
+            fill: bg ? { color: bg } : { type: 'none' },
+            line: boxed ? { color: hex(cs.borderTopColor) || 'CBD5E1', width: Math.max(0.5, (parseFloat(cs.borderTopWidth) || 1) * scaleOf(el) * 0.75) } : { type: 'none' },
+            rectRadius: radius > 2 ? Math.min(0.5, (radius * k) / Math.min(r.width * k, r.height * k)) : undefined,
+          });
+        }
+      } else if (bw && cs.borderBottomStyle !== 'none' && r.width > 20) {
         slide.addShape('line', { x: (r.left - origin.left) * k, y: (r.bottom - bw / 2 - origin.top) * k, w: r.width * k, h: 0,
           line: { color: hex(cs.borderBottomColor) || '1F4E8C', width: Math.max(0.5, bw * scaleOf(el) * 0.75) } });
       }

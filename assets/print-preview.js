@@ -13,7 +13,7 @@
  *     units: [...],                        // 행 목록
  *     blockCount(unitIndex) → 줄(블록) 수  // 0이면 나눌 수 없는 행
  *     renderHead(), renderContHead(),      // 첫 페이지 머리 / 이어지는 페이지 머리
- *     renderTable(pieces)                  // pieces: [{ u, from, to }] → <table> (각 행 tr[data-unit], 내용 묶음 [data-blocks])
+ *     renderTable(pieces)                  // pieces: [{ u, from, to }] → <table> (각 행 [data-unit] — 보통 tr, 내용 묶음 [data-blocks])
  *   }]
  */
 (function () {
@@ -130,7 +130,7 @@
       rows: [],
     };
     report.units.forEach((_, u) => {
-      const tr = q(`tr[data-unit="${u}"]`);
+      const tr = q(`[data-unit="${u}"]`);
       const trH = rectH(tr);
       const box = tr && tr.querySelector('[data-blocks]');
       const kids = box ? Array.from(box.children) : [];

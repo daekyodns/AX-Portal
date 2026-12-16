@@ -1,10 +1,10 @@
--- AX Portal 주간회의 저장소 (본사 주간회의 + 골프장 주간회의 + 그룹 주간 경영정보)
+-- AX Portal 주간회의 저장소 (본사 주간회의 + 골프장 주간회의 + 그룹 주간 경영정보 + 골프장 매출리포트)
 -- 한 줄 = (회의 종류, 주차, 팀/골프장) 보고서 한 장. 내용과 수정 이력은 doc(JSON)에 함께 저장된다.
 -- 로그인한 직원은 모두 읽고 쓸 수 있다. 저장은 save_meeting_doc()로만 하며,
 -- 내가 불러온 뒤에 다른 사람이 먼저 저장했다면 'conflict' 오류를 돌려줘서 덮어쓰기를 막는다.
 
 create table if not exists public.meeting_docs (
-  kind       text not null check (kind in ('hq', 'golf', 'group')),
+  kind       text not null check (kind in ('hq', 'golf', 'group', 'sales')),
   week_key   text not null check (week_key ~ '^\d{4}-\d{2}-\d{2}$'),
   unit_id    text not null check (length(unit_id) between 1 and 40),
   doc        jsonb not null,
