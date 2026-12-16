@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>전사경영회의 · 대교디앤에스 AX Portal</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Pretendard', 'system-ui', 'sans-serif'] },
+          colors: {
+            navy:  { 50:'#F1F4F9', 100:'#DFE6F0', 200:'#BCCADE', 500:'#2F4E78', 600:'#1E3A5F', 700:'#16304F', 800:'#0F2440', 900:'#0A1A30' },
+            fairway: { 50:'#EEF6F1', 100:'#D5EADD', 500:'#2E7D52', 600:'#236642', 700:'#1B5135' },
+            sheet: { head: '#1F4E8C' }, // PPT 양식의 표 머리글 색
+          },
+          boxShadow: { card: '0 1px 2px rgba(15,36,64,.04), 0 1px 3px rgba(15,36,64,.06)' },
+        },
+      },
+    };
+  </script>
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script>window.react = window.React; /* lucide-react UMD는 소문자 전역 'react'를 참조 */</script>
+  <script src="https://unpkg.com/lucide-react@0.263.1/dist/umd/lucide-react.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+
+  <!-- 로그인 · 공유 저장소 (Supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./assets/auth.js"></script>
+  <script src="./assets/meeting-store.js"></script>
+  <script src="./assets/print-preview.js"></script>
+  <script src="./assets/meeting-images.js"></script>
+
+  <style>
+    body { -webkit-font-smoothing: antialiased; }
+    .fade-in { animation: fadeIn .18s ease-out; }
+    .slide-in { animation: slideIn .22s ease-out; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+    @keyframes slideIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+    /* 인쇄는 [인쇄] 버튼 → 인쇄 미리보기(assets/print-preview.js)에서만 합니다.
+       미리보기 없이 브라우저 메뉴로 인쇄하면 안내 문구만 나옵니다. */
+    @media print {
+      body:not(.pp-printing) > * { display: none !important; }
+      body:not(.pp-printing)::after { content: '인쇄는 화면의 [인쇄] 버튼을 눌러 "인쇄 미리보기"에서 해 주세요.'; display: block; padding: 40px; font: 16px sans-serif; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+  const { useState, useEffect, useCallback, useRef, useMemo } = React;
+  const Icons = window.LucideReact || {};
+
+  /* ============================================================
+   * 1) 양식 설정 — "[대교디앤에스]26년 9월 전사경영회의" PPT 기준
+   *    매월 회의 1건 = 아래 순서의 작성 칸(섹션) 묶음. 섹션마다 따로 저장됩니다.
+   *    - teams: 그 섹션을 작성·수정할 수 있는 소속 (auth.js TEAMS). 관리자는 모든 섹션 가능.
+   *      ※ 서버(supabase/monthly-meeting.sql)에도 같은 규칙이 있어서, 화면을 고쳐도 다른 부서는 저장할 수 없습니다.
+   *    - type: agenda(Agenda) · review(전월 Review·F/U 표) · perf(실적 표 4장) · slides(자유 페이지)
+   * ============================================================ */
+  const REPORT_TITLE = '전사경영회의';
+  const ORG = '전략기획실';
+  const SECTIONS = [
+    { id: 'agenda', name: 'Agenda', type: 'agenda', group: '전략팀 작성', teams: ['전략팀'] },
+    { id: 'review', name: '전월 Review·F/U', type: 'review', group: '전략팀 작성', teams: ['전략팀'] },
+    { id: 'perf', name: '실적 보고', type: 'perf', group: '전략팀 작성', teams: ['전략팀'] },
+    { id: 'valley', name: '마이다스 밸리', type: 'slides', group: '사업부 보고', teams: ['마이다스밸리 청평 G.C'] },
+    { id: 'lake', name: '마이다스 레이크', type: 'slides', group: '사업부 보고', teams: ['마이다스레이크 이천 G&R'] },
+    { id: 'mkt', name: '통합마케팅팀', type: 'slides', group: '사업부 보고', teams: ['전략팀'] },
+    { id: 'fm', name: 'FM사업부', type: 'slides', group: '사업부 보고', teams: ['FM사업부'], parent: '부동산종합서비스본부' },
+    { id: 'pm', name: 'PM사업팀', type: 'slides', group: '사업부 보고', teams: ['PM사업부'], parent: '부동산종합서비스본부' },
+    { id: 'dev', name: '부동산기획개발본부', type: 'slides', group: '사업부 보고', teams: ['개발기획팀'] },
+    { id: 'fnb', name: '식음사업부', type: 'slides', group: '사업부 보고', teams: ['식음사업부'] },
+    { id: 'ceo', name: '대표이사 총평', type: 'slides', group: '마무리', teams: ['전략팀'] },
+    { id: 'notice', name: '안내사항', type: 'slides', group: '마무리', teams: ['전략팀'] },
+  ];
+  const secById = (id) => SECTIONS.find((s) => s.id === id);
+  const GROUPS = [...new Set(SECTIONS.map((s) => s.group))];
+
+  /* 실적 표 기본 행 (PPT와 같게). 행 이름·행 추가·삭제는 화면에서 바꿀 수 있습니다.
+   *  core: true 인 구분만 '합계'에 들어가고, '총계' = 모든 구분의 합 */
+  const DEFAULT_LAYOUT = {
+    groups: [
+      { id: 'golf', name: '골프장 사업', core: true, rows: [{ id: 'valley', name: '청평' }, { id: 'lake', name: '이천' }] },
+      { id: 'growth', name: '미래성장 사업', core: true, rows: [{ id: 'fm', name: 'FM' }, { id: 'pm', name: 'PM' }, { id: 'fnb', name: '식음' }, { id: 'etc', name: '기타(서초PJ)' }] },
+      { id: 'stopped', name: '중단 사업', core: false, rows: [{ id: 'gumi', name: '구미' }, { id: 'hotel', name: '호텔' }] },
+    ],
+  };
+  const PERF_TABLES = [
+    { id: 'mo', est: false, cum: false },
+    { id: 'moCum', est: false, cum: true },
+    { id: 'est', est: true, cum: false },
+    { id: 'estCum', est: true, cum: true },
+  ];
+  const VAL_FIELDS = [['st', '매출액 목표'], ['sa', '매출액 실적'], ['sp', '매출액 전년'], ['ot', '영업이익 목표'], ['oa', '영업이익 실적'], ['op', '영업이익 전년']];
+  const REVIEW_STATES = ['진행', '완료', '지연', '검토', '보류'];
+
+  /* 2) 저장소 — Supabase (assets/meeting-store.js). (회의 월 'YYYY-MM-01', 섹션) 한 건 */
+  const Storage = MeetingStore('monthly');
+  const FILE_BUCKET = 'meeting-files';
+  const FILE_MAX = 50 * 1024 * 1024;
+  const FILE_TYPES = /\.(pptx?|pdf|xlsx?|docx?|hwpx?)$/i;
+
+  /* ---------------- 유틸 ---------------- */
+  function Icon({ name, ...props }) {
+    const C = Icons[name] || Icons.Circle;
+    return C ? <C aria-hidden="true" {...props} /> : null;
+  }
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  const toKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const monthKey = (y, m) => `${y}-${pad(m)}-01`;
+  function monthInfo(key) {
+    const [y, m] = key.split('-').map(Number);
+    const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
+    return { y, m, py, pm, yy: String(y).slice(2), pyy: String(py).slice(2), label: `${m}월`, full: `${y}년 ${m}월`, title: `${y}년 ${m}월 ${REPORT_TITLE}` };
+  }
+  const fmtDT = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const fmtDate = (s) => { if (!s) return ''; const d = new Date(`${s}T00:00:00`); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}(${'일월화수목금토'[d.getDay()]})`; };
+  const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
+  const who = (u) => (u ? (u.team ? `${u.name}(${u.team})` : u.name) : '알 수 없음');
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const lines = (t) => (t || '').replace(/\r/g, '').split('\n');
+  const filled = (t) => !!(t || '').trim();
+
+  /* 숫자 (단위: 백만원) */
+  const parseNum = (s) => {
+    const t = String(s ?? '').trim().replace(/,/g, '').replace(/\s/g, '');
+    if (!t || t === '-') return '';
+    const neg = /^\(.*\)$/.test(t) || /^△|^▲-|^▼/.test(t);
+    const n = Number(t.replace(/[()△▲▼]/g, ''));
+    return isNaN(n) ? '' : (neg ? -Math.abs(n) : n);
+  };
+  const num = (v) => { if (typeof v === 'number') return isFinite(v) ? v : null; const p = parseNum(v); return p === '' ? null : p; };
+  const fmtInt = (v) => { if (v == null) return ''; const r = Math.round(v); return r < 0 ? `(${Math.abs(r).toLocaleString('ko-KR')})` : r.toLocaleString('ko-KR'); };
+  const fmtPct = (v) => (v == null || !isFinite(v) ? '-' : `${(v * 100).toFixed(1)}%`);
+  const ratio = (a, b) => (a == null || b == null || b <= 0 ? null : a / b);
+  const growth = (a, b) => (a == null || b == null || b === 0 ? null : (a - b) / Math.abs(b));
+
+  /* ---------------- 빈 문서 ---------------- */
+  function makeDoc(key, sec) {
+    const base = { monthKey: key, unitId: sec.id, history: [], files: [], createdAt: new Date().toISOString() };
+    if (sec.type === 'agenda') return { ...base, meetingDate: '', title: '', org: ORG, chapters: [], tasks: [], images: [] };
+    if (sec.type === 'review') return { ...base, rows: [], images: [] };
+    if (sec.type === 'perf') return { ...base, layout: clone(DEFAULT_LAYOUT), tables: {}, images: [] };
+    return { ...base, slides: [] };
+  }
+  /* 기본 Agenda (PPT 9월 회의 양식) */
+  function defaultAgenda(info) {
+    return {
+      chapters: [
+        { id: uid(), chapter: 'Chapter 1', content: `□ ${info.pm}월 경영회의 REVIEW 및 F/U\n□ ${info.py}년 ${info.pm}월 당월 및 누적 실적 보고\n□ ${info.y}년 ${info.m}월 당월 및 누적 추정 실적 보고`, presenter: '경영전략팀장' },
+        { id: uid(), chapter: 'Chapter 2', content: '□ 분기 마감 전략\n□ 주요 추진 계획\n□ 핵심추진과제 F/U', presenter: '사업부별' },
+        { id: uid(), chapter: 'Chapter 3', content: '□ 총평', presenter: '대표이사' },
+      ],
+      tasks: [
+        { id: uid(), biz: '골프장 사업', dept: '마이다스 밸리', task: '' },
+        { id: uid(), biz: '골프장 사업', dept: '마이다스 레이크', task: '' },
+        { id: uid(), biz: '미래성장 사업', dept: 'FM', task: '' },
+        { id: uid(), biz: '미래성장 사업', dept: 'PM', task: '' },
+        { id: uid(), biz: '미래성장 사업', dept: '개발기획', task: '' },
+        { id: uid(), biz: '미래성장 사업', dept: '식음', task: '' },
+      ],
+    };
+  }
+
+  /* ---------------- 실적 계산 ---------------- */
+  function perfTitle(doc, t, info) {
+    const tb = doc.tables?.[t.id];
+    if (filled(tb?.title)) return tb.title.trim();
+    return t.est
+      ? `’${info.yy}년 ${info.m}월 ${t.cum ? '누적 추정실적' : '추정실적'}`
+      : `’${info.pyy}년 ${info.pm}월 ${t.cum ? '누적 실적' : '실적'}`;
+  }
+  const getV = (tb, rowId) => (tb?.values || {})[rowId] || {};
+  function sumRows(list) {
+    const o = {};
+    VAL_FIELDS.forEach(([f]) => {
+      const vs = list.map((r) => num(r[f])).filter((v) => v != null);
+      o[f] = vs.length ? vs.reduce((a, b) => a + b, 0) : null;
+    });
+    return o;
+  }
+  /* 표에 보일 행 목록: 구분행(하위행 합) → 하위행 … → 합계 → (core 아닌 구분) → 총계 */
+  function perfRows(layout, tb) {
+    const out = [];
+    const groupVals = {};
+    const add = (g) => {
+      const subs = g.rows.map((r) => ({ kind: 'sub', id: r.id, name: r.name, g, v: Object.fromEntries(VAL_FIELDS.map(([f]) => [f, num(getV(tb, r.id)[f])])) }));
+      const gv = subs.length ? sumRows(subs.map((s) => s.v)) : Object.fromEntries(VAL_FIELDS.map(([f]) => [f, num(getV(tb, g.id)[f])]));
+      groupVals[g.id] = gv;
+      out.push({ kind: 'group', id: g.id, name: g.name, g, v: gv, editable: !subs.length });
+      subs.forEach((s) => out.push({ ...s, editable: true }));
+    };
+    const core = layout.groups.filter((g) => g.core), other = layout.groups.filter((g) => !g.core);
+    core.forEach(add);
+    const total = sumRows(core.map((g) => groupVals[g.id]));
+    out.push({ kind: 'total', id: '_total', name: '합계', v: total });
+    if (other.length) {
+      other.forEach(add);
+      out.push({ kind: 'grand', id: '_grand', name: '총계', v: sumRows(layout.groups.map((g) => groupVals[g.id])) });
+    }
+    return { rows: out, total };
+  }
+  function summaryLine(label, a, t, p) {
+    if (a == null) return null;
+    const diff = p == null ? null : a - p, g = growth(a, p);
+    const eok = (v) => `${(v / 100).toFixed(1)}억`;
+    const sign = (v) => (v > 0 ? '+' : v < 0 ? '-' : '');
+    return `${label}  ${eok(a)}  [목표대비 ${fmtPct(ratio(a, t))}${diff == null ? '' : `,  전년대비 ${sign(diff)}${eok(Math.abs(diff))},  ${g == null ? '-' : `${sign(g)}${Math.abs(g * 100).toFixed(1)}%`} ${diff > 0 ? '증가' : diff < 0 ? '감소' : '동일'}`}]`;
+  }
+
+  /* ---------------- 작성 여부 ---------------- */
+  function isWritten(sec, d) {
+    if (!d) return false;
+    if (d.files?.length) return true;
+    if (sec.type === 'agenda') return (d.chapters || []).some((c) => filled(c.content)) || filled(d.meetingDate);
+    if (sec.type === 'review') return (d.rows || []).some((r) => filled(r.order) || filled(r.status));
+    if (sec.type === 'perf') return Object.values(d.tables || {}).some((t) => Object.values(t.values || {}).some((v) => Object.values(v).some((x) => x !== '' && x != null)));
+    return (d.slides || []).some((s) => filled(s.title) || filled(s.content) || s.images?.length);
+  }
+  const monthSummary = (map = {}) => ({ written: SECTIONS.filter((s) => isWritten(s, map[s.id])).length, count: SECTIONS.length });
+
+  /* ---------------- 이력용: 문서를 (칸 → 글자) 목록으로 펼치기 ----------------
+   *  저장할 때 바뀐 칸만 골라 이력에 남기고, 동시에 고쳤을 때도 이 목록으로 겹치는지 판단합니다. */
+  const imgText = (imgs) => MeetingImages.asText(imgs);
+  function flatten(sec, d, info) {
+    const o = {};
+    const put = (k, label, v) => { o[k] = { label, v: v == null ? '' : String(v) }; };
+    const list = (key, name, arr, fields) => {
+      put(`${key}.__order`, `${name} · 순서/목록`, (arr || []).map((x) => x.id).join(','));
+      (arr || []).forEach((x, i) => fields.forEach(([f, fl]) => put(`${key}.${x.id}.${f}`, `${name} ${i + 1} · ${fl}`, f === 'images' ? imgText(x.images) : x[f])));
+    };
+    if (!d) return o;
+    put('files', '첨부 파일', (d.files || []).map((f) => f.name).join('\n'));
+    if (sec.type === 'agenda') {
+      put('meetingDate', '회의일', d.meetingDate); put('title', '회의 제목', d.title); put('org', '작성 부서', d.org);
+      list('ch', 'Agenda', d.chapters, [['chapter', '구분'], ['content', '내용'], ['presenter', '발표자']]);
+      list('task', '과제', d.tasks, [['biz', '구분'], ['dept', '부서'], ['task', '과제']]);
+      put('images', '이미지', imgText(d.images));
+    } else if (sec.type === 'review') {
+      put('title', '제목', d.title);
+      list('row', 'Review', d.rows, [['dept', '구분'], ['order', '지시사항'], ['status', '현황'], ['state', '진행'], ['images', '이미지']]);
+      put('images', '이미지', imgText(d.images));
+    } else if (sec.type === 'perf') {
+      const L = d.layout || DEFAULT_LAYOUT;
+      put('layout.groups', '실적 표 · 구분 목록', L.groups.map((g) => `${g.name}${g.core ? '' : '(합계 제외)'}`).join(', '));
+      L.groups.forEach((g) => put(`layout.${g.id}.rows`, `실적 표 · ${g.name} 하위 행`, g.rows.map((r) => r.name).join(', ')));
+      const names = {};
+      L.groups.forEach((g) => { names[g.id] = g.name; g.rows.forEach((r) => { names[r.id] = r.name; }); });
+      PERF_TABLES.forEach((t) => {
+        const tb = d.tables?.[t.id] || {}, tt = info ? perfTitle(d, t, info) : t.id;
+        put(`t.${t.id}.title`, `${tt} · 제목`, tb.title); put(`t.${t.id}.note`, `${tt} · 설명(주석)`, tb.note);
+        Object.entries(tb.values || {}).forEach(([rid, v]) => VAL_FIELDS.forEach(([f, fl]) => {
+          if (v[f] !== '' && v[f] != null) put(`t.${t.id}.${rid}.${f}`, `${tt} · ${names[rid] || rid} · ${fl}`, v[f]);
+        }));
+      });
+      put('images', '이미지', imgText(d.images));
+    } else {
+      list('s', '페이지', d.slides, [['title', '제목'], ['content', '내용'], ['images', '이미지']]);
+    }
+    return o;
+  }
+  function diffDocs(sec, a, b, info) {
+    const fa = flatten(sec, a, info), fb = flatten(sec, b, info);
+    const keys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])];
+    return keys.filter((k) => (fa[k]?.v || '') !== (fb[k]?.v || ''))
+      .map((k) => ({ key: k, label: (fb[k] || fa[k]).label, before: fa[k]?.v || '', after: fb[k]?.v || '' }));
+  }
+
+  /* ---------------- 공통 UI ---------------- */
+  function Btn({ variant = 'ghost', className = '', ...p }) {
+    const v = {
+      primary: 'bg-navy-700 text-white hover:bg-navy-800',
+      green: 'bg-fairway-600 text-white hover:bg-fairway-700',
+      ghost: 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50',
+      danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    }[variant];
+    return <button {...p} className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${v} ${className}`} />;
+  }
+  const inputCls = 'w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100';
+  function AutoText({ value, onChange, placeholder, className = '', minRows = 2, ...p }) {
+    return <textarea value={value || ''} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+      rows={Math.max(minRows, lines(value).length + 1)} className={`${inputCls} resize-y leading-relaxed ${className}`} {...p} />;
+  }
+  /* 여러 줄 글 (앞 공백·기호 그대로) */
+  function TextBlock({ text, className = '' }) {
+    if (!filled(text)) return null;
+    return <div className={`whitespace-pre-wrap break-words leading-relaxed ${className}`}>{text.replace(/\s+$/, '')}</div>;
+  }
+
+  /* 페이지 내용: 'a | b | c' 처럼 | 로 나눈 줄이 이어지면 표로 보여 줍니다 (PPT에서 가져온 표도 이 모양) */
+  function contentBlocks(text) {
+    const out = [];
+    const ls = lines(text).map((l) => l.replace(/\s+$/, ''));
+    while (ls.length && !ls[ls.length - 1]) ls.pop();
+    ls.forEach((l) => {
+      if (/\s\|\s/.test(l)) {
+        const cells = l.split(/\s\|\s/).map((c) => c.trim());
+        const last = out[out.length - 1];
+        if (last && last.t === 'tbl') last.rows.push(cells); else out.push({ t: 'tbl', rows: [cells] });
+      } else out.push({ t: 'l', s: l });
+    });
+    return out;
+  }
+  function MiniTable({ rows }) {
+    const n = Math.max(...rows.map((r) => r.length));
+    const isNum = (c) => /^[-+(]?[\d,.]+%?\)?(p|억|백만|원|명|팀)?$/.test(c);
+    return (
+      <table className="my-1 w-full border-collapse text-[0.95em]">
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className={i === 0 ? 'bg-navy-50 font-bold text-navy-800' : ''}>
+              {Array.from({ length: n }, (_, j) => <td key={j} className={`border border-slate-300 px-1.5 py-0.5 ${i > 0 && isNum(r[j] || '') ? 'text-right tabular-nums' : i === 0 || j === 0 ? 'text-center' : ''}`}>{r[j] || ''}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  function RichText({ text, className = '' }) {
+    if (!filled(text)) return null;
+    return (
+      <div className={`break-words leading-relaxed ${className}`}>
+        {contentBlocks(text).map((b, i) => (b.t === 'tbl' ? <MiniTable key={i} rows={b.rows} /> : <div key={i} className="min-h-[1.4em] whitespace-pre-wrap">{b.s}</div>))}
+      </div>
+    );
+  }
+
+  /* ---------------- 수정 이력 패널 ---------------- */
+  const ACTION_LABEL = { edit: '수정', add: '추가', delete: '삭제', move: '순서 변경', copy: '지난달 불러오기', import: 'PPT 가져오기', file: '첨부 파일', template: '기본 양식' };
+  function diffLines(before = '', after = '') {
+    const a = (before || '').split('\n'), b = (after || '').split('\n');
+    if (a.length * b.length > 40000) return [...a.map((s) => ({ t: '-', s })), ...b.map((s) => ({ t: '+', s }))];
+    const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+      L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = []; let i = 0, j = 0, same = 0;
+    const flush = () => { if (same) { out.push({ t: ' ', s: `… 변경 없는 ${same}줄` }); same = 0; } };
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { same++; i++; j++; }
+      else if (j < b.length && (i >= a.length || L[i][j + 1] >= L[i + 1][j])) { flush(); out.push({ t: '+', s: b[j++] }); }
+      else { flush(); out.push({ t: '-', s: a[i++] }); }
+    }
+    flush();
+    return out.filter((d) => !(d.t !== ' ' && d.s === '' && before && after));
+  }
+  function HistoryPanel({ sec, doc, onClose }) {
+    const items = doc.history || [];
+    return (
+      <div className="fade-in no-print fixed inset-0 z-40 bg-navy-900/30" onClick={onClose}>
+        <aside className="slide-in absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">수정 이력 · {sec.name}</h2>
+              <p className="text-xs text-slate-500">{monthInfo(doc.monthKey).title} · {items.length}건</p>
+            </div>
+            <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="닫기"><Icon name="X" className="h-5 w-5" /></button>
+          </div>
+          <ol className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {items.length === 0 && <li className="py-10 text-center text-sm text-slate-400">아직 수정 이력이 없습니다.</li>}
+            {items.map((h) => (
+              <li key={h.id} className="relative border-l-2 border-slate-200 pl-4">
+                <span className="absolute -left-[5px] top-1.5 h-2 w-2 rounded-full bg-navy-600" />
+                <div className="flex flex-wrap items-center gap-x-2 text-sm">
+                  <b className="text-slate-900">{who(h.by)}</b>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{ACTION_LABEL[h.action] || h.action}</span>
+                  <span className="text-xs text-slate-400">{fmtDT(h.at)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">{h.target}</div>
+                {(h.changes || []).filter((c) => !c.key.endsWith('__order')).slice(0, 40).map((c, i) => (
+                  <div key={i} className="mt-2 overflow-hidden rounded-lg border border-slate-200 text-xs">
+                    <div className="border-b border-slate-100 bg-slate-50 px-2.5 py-1 font-semibold text-slate-600">{c.label}</div>
+                    {diffLines(c.before, c.after).map((d, j) => (
+                      <div key={j} className={`whitespace-pre-wrap break-words px-2.5 py-0.5 ${d.t === '+' ? 'bg-emerald-50 text-emerald-800' : d.t === '-' ? 'bg-rose-50 text-rose-700 line-through decoration-rose-300' : 'text-slate-400'}`}>
+                        <span className="mr-1.5 select-none font-mono">{d.t === ' ' ? '' : d.t}</span>{d.s || '(비움)'}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {(h.changes || []).length > 40 && <p className="mt-1 text-[11px] text-slate-400">… 외 {(h.changes || []).length - 40}칸</p>}
+              </li>
+            ))}
+          </ol>
+        </aside>
+      </div>
+    );
+  }
+
+  /* ============================================================
+   * 첨부 파일 (PPT·PDF 등) — Supabase Storage 'meeting-files' (비공개, 로그인한 직원만)
+   * ============================================================ */
+  const fileStore = () => AXAuth.client.storage.from(FILE_BUCKET);
+  async function uploadFile(file, key, unitId) {
+    if (!FILE_TYPES.test(file.name)) throw new Error(`'${file.name}' — PPT·PDF·엑셀·워드·한글 파일만 올릴 수 있습니다.`);
+    if (file.size > FILE_MAX) throw new Error(`'${file.name}' — 50MB 이하 파일만 올릴 수 있습니다.`);
+    const ext = file.name.split('.').pop().toLowerCase();
+    const id = (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}-${uid()}`;
+    const path = `monthly/${key}/${unitId}/${id}.${ext}`;
+    const { error } = await fileStore().upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+    if (error) throw new Error(/size|large/i.test(error.message) ? '50MB 이하 파일만 올릴 수 있습니다.' : /mime|type/i.test(error.message) ? '이 형식의 파일은 올릴 수 없습니다.' : `파일 올리기 실패: ${error.message}`);
+    return { id: uid(), name: file.name.slice(0, 120), path, size: file.size };
+  }
+  async function downloadFile(f) {
+    const { data, error } = await fileStore().createSignedUrl(f.path, 600, { download: f.name });
+    if (error) throw new Error('파일을 내려받지 못했습니다.');
+    const a = document.createElement('a'); a.href = data.signedUrl; a.rel = 'noopener'; a.click();
+  }
+  function FileList({ files, canEdit, onUpload, onDelete, busy, setToast }) {
+    const inputRef = useRef(null);
+    const [confirm, setConfirm] = useState(null);
+    if (!files?.length && !canEdit) return null;
+    return (
+      <div className="no-print mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Icon name="Paperclip" className="h-4 w-4" /> 첨부 파일 (PPT 원본 등) {files?.length ? <span className="text-xs text-slate-400">{files.length}개</span> : null}</span>
+          {canEdit && (
+            <>
+              <input ref={inputRef} type="file" multiple accept=".ppt,.pptx,.pdf,.xls,.xlsx,.doc,.docx,.hwp,.hwpx" className="hidden"
+                onChange={(e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) onUpload(fs); }} />
+              <Btn className="!py-1.5" disabled={busy} onClick={() => inputRef.current.click()}><Icon name={busy ? 'Loader2' : 'Upload'} className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} /> {busy ? '올리는 중...' : '파일 올리기'}</Btn>
+            </>
+          )}
+        </div>
+        {files?.length > 0 && (
+          <ul className="mt-2 space-y-1">
+            {files.map((f) => (
+              <li key={f.id} className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-slate-200">
+                <Icon name={/\.pptx?$/i.test(f.name) ? 'Presentation' : 'FileText'} className="h-4 w-4 shrink-0 text-orange-500" />
+                <button onClick={() => downloadFile(f).catch((e) => setToast(e.message))} className="min-w-0 flex-1 truncate text-left font-medium text-navy-700 hover:underline" title="내려받기">{f.name}</button>
+                <span className="shrink-0 text-xs text-slate-400">{fmtSize(f.size)} · {f.by?.name} {fmtDT(f.at)}</span>
+                {canEdit && (confirm === f.id
+                  ? <span className="flex shrink-0 gap-1"><Btn variant="danger" className="!px-2 !py-1 !text-xs" onClick={() => { setConfirm(null); onDelete(f); }}>삭제</Btn><Btn className="!px-2 !py-1 !text-xs" onClick={() => setConfirm(null)}>취소</Btn></span>
+                  : <button onClick={() => setConfirm(f.id)} title="삭제" className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="Trash2" className="h-4 w-4" /></button>)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canEdit && !files?.length && <p className="mt-1 text-xs text-slate-400">발표용 PPT 원본을 올려 두면 누구나 내려받을 수 있습니다. (PPT 내용을 페이지로 가져오려면 [PPT에서 가져오기]를 쓰세요)</p>}
+      </div>
+    );
+  }
+
+  /* ============================================================
+   * PPT 가져오기 — .pptx 를 열어 장(슬라이드)별 제목·글·표·그림을 페이지로 가져옵니다.
+   *   (그래프·도형 그림은 글자만 가져와집니다. 모양 그대로 보여 주려면 원본 파일을 함께 첨부하세요)
+   * ============================================================ */
+  const JSZIP_SRC = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+  let jszipLoad = null;
+  const loadJSZip = () => (jszipLoad ||= new Promise((ok, fail) => {
+    if (window.JSZip) return ok();
+    const s = document.createElement('script'); s.src = JSZIP_SRC; s.onload = ok;
+    s.onerror = () => { jszipLoad = null; fail(new Error('PPT 읽기 기능을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')); };
+    document.head.append(s);
+  }));
+  const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const xmlDoc = (s) => new DOMParser().parseFromString(s, 'application/xml');
+  const kids = (el, name) => [...el.children].filter((c) => c.localName === name);
+  const desc = (el, name) => [...el.getElementsByTagNameNS('*', name)];
+  const paraText = (p) => desc(p, 't').map((t) => t.textContent).join('').replace(/ /g, ' ').replace(/\s+$/, '');
+  function relMap(xml, base) {
+    const m = {};
+    if (!xml) return m;
+    desc(xmlDoc(xml), 'Relationship').forEach((r) => {
+      const t = r.getAttribute('Target');
+      const parts = (t.startsWith('/') ? t.slice(1) : `${base}/${t}`).split('/');
+      const out = [];
+      parts.forEach((p) => { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); });
+      m[r.getAttribute('Id')] = { target: out.join('/'), type: r.getAttribute('Type'), external: r.getAttribute('TargetMode') === 'External' };
+    });
+    return m;
+  }
+  async function readPptx(file) {
+    await loadJSZip();
+    const zip = await JSZip.loadAsync(file);
+    const read = (p) => (zip.file(p) ? zip.file(p).async('string') : Promise.resolve(null));
+    const pres = await read('ppt/presentation.xml');
+    if (!pres) throw new Error('PPT(.pptx) 파일이 아닙니다.');
+    const presRels = relMap(await read('ppt/_rels/presentation.xml.rels'), 'ppt');
+    const ids = desc(xmlDoc(pres), 'sldId').map((s) => s.getAttributeNS(NS_R, 'id') || s.getAttribute('r:id'));
+    const slides = [];
+    for (let i = 0; i < ids.length; i++) {
+      const path = presRels[ids[i]]?.target;
+      if (!path) continue;
+      const x = xmlDoc(await read(path));
+      const rels = relMap(await read(path.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels')), path.replace(/\/[^/]+$/, ''));
+      const root = x.documentElement;
+      const hidden = root.getAttribute('show') === '0';
+      const blocks = []; let title = '';
+      const pics = [];
+      const pos = (el) => { const off = desc(el, 'off')[0]; return off ? [Number(off.getAttribute('y')) || 0, Number(off.getAttribute('x')) || 0] : [0, 0]; };
+      const walk = (tree) => {
+        [...tree.children].forEach((el) => {
+          const n = el.localName;
+          if (n === 'grpSp') return walk(el);
+          if (n === 'sp') {
+            const ph = desc(el, 'ph')[0];
+            const isTitle = ph && /title/i.test(ph.getAttribute('type') || '');
+            const txt = desc(el, 'p').map(paraText).filter((s) => s.trim());
+            if (!txt.length) return;
+            if (isTitle && !title) { title = txt.join(' ').trim(); return; }
+            blocks.push({ at: pos(el), lines: txt });
+          } else if (n === 'graphicFrame') {
+            const tbl = desc(el, 'tbl')[0];
+            if (!tbl) return;
+            const rows = kids(tbl, 'tr').map((tr) => kids(tr, 'tc').filter((tc) => !tc.getAttribute('hMerge') && !tc.getAttribute('vMerge'))
+              .map((tc) => desc(tc, 'p').map(paraText).filter((s) => s.trim()).map((s) => s.trim()).join(' / ')).filter(Boolean).join(' | ')).filter(Boolean);
+            if (rows.length) blocks.push({ at: pos(el), lines: rows, table: true });
+          } else if (n === 'pic') {
+            const blip = desc(el, 'blip')[0];
+            const rid = blip && (blip.getAttributeNS(NS_R, 'embed') || blip.getAttribute('r:embed'));
+            const r = rid && rels[rid];
+            if (r && !r.external && /\.(png|jpe?g|gif)$/i.test(r.target) && !pics.includes(r.target)) pics.push(r.target);
+          }
+        });
+      };
+      const tree = desc(x, 'spTree')[0];
+      if (tree) walk(tree);
+      blocks.sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+      const allLines = blocks.flatMap((b, j) => (j > 0 && b.table ? ['', ...b.lines, ''] : b.lines));
+      if (!title && allLines.length) title = allLines.shift().trim();
+      const content = allLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      slides.push({ no: i + 1, hidden, title: title.slice(0, 200), content, pics: pics.slice(0, MeetingImages.MAX_COUNT), picCount: pics.length, zip });
+    }
+    return slides;
+  }
+  function ImportDialog({ monthKey: key, unitId, onClose, onDone }) {
+    const [file, setFile] = useState(null);
+    const [slides, setSlides] = useState(null);
+    const [pick, setPick] = useState({});
+    const [withPics, setWithPics] = useState(true);
+    const [attach, setAttach] = useState(true);
+    const [busy, setBusy] = useState('');
+    const [err, setErr] = useState('');
+    const inputRef = useRef(null);
+    const open = async (f) => {
+      setErr(''); setSlides(null); setFile(f); setBusy('PPT를 읽는 중...');
+      try {
+        if (!/\.pptx$/i.test(f.name)) throw new Error('PPT(.pptx) 파일만 가져올 수 있습니다. 오래된 .ppt 는 파워포인트에서 .pptx 로 저장한 뒤 올려 주세요.');
+        const ss = await readPptx(f);
+        setSlides(ss);
+        // 간지(제목만 있는 장)·숨긴 장은 처음에 선택하지 않음
+        setPick(Object.fromEntries(ss.map((s) => [s.no, !s.hidden && (filled(s.content) || s.picCount > 0)])));
+      } catch (e) { setErr(e.message); }
+      setBusy('');
+    };
+    const chosen = (slides || []).filter((s) => pick[s.no]);
+    const run = async () => {
+      setErr('');
+      try {
+        const out = [];
+        for (let i = 0; i < chosen.length; i++) {
+          const s = chosen[i];
+          const images = [];
+          if (withPics) {
+            for (const p of s.pics) {
+              setBusy(`그림 올리는 중... (${i + 1}/${chosen.length}장)`);
+              const blob = await s.zip.file(p).async('blob');
+              const ext = p.split('.').pop().toLowerCase();
+              const type = ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+              try { images.push(await MeetingImages.upload(new File([blob], `${s.no}장_${p.split('/').pop()}`, { type }), 'monthly')); } catch (_) { /* 너무 큰 그림 등은 건너뜀 */ }
+            }
+          }
+          out.push({ id: uid(), title: s.title, content: s.content, images: MeetingImages.clean(images), from: `${file.name} ${s.no}장` });
+        }
+        let att = null;
+        if (attach) { setBusy('원본 파일 올리는 중...'); att = await uploadFile(file, key, unitId); }
+        setBusy('저장하는 중...');
+        const ok = await onDone(out, att, file.name);
+        if (!ok) MeetingImages.discard(out.flatMap((s) => s.images.map((im) => im.path)));
+        else onClose();
+      } catch (e) { setErr(e.message); }
+      setBusy('');
+    };
+    return (
+      <div className="fade-in no-print fixed inset-0 z-50 flex items-center justify-center bg-navy-900/40 p-4" onClick={() => !busy && onClose()}>
+        <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">PPT에서 가져오기</h2>
+              <p className="text-xs text-slate-500">PPT의 장(슬라이드)마다 제목·글·표·그림을 한 페이지로 가져옵니다. 가져온 뒤 자유롭게 고칠 수 있습니다.</p>
+            </div>
+            <button disabled={!!busy} onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="닫기"><Icon name="X" className="h-5 w-5" /></button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <input ref={inputRef} type="file" accept=".pptx" className="hidden" onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) open(f); }} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Btn variant="primary" disabled={!!busy} onClick={() => inputRef.current.click()}><Icon name="FolderOpen" className="h-4 w-4" /> PPT 파일 고르기</Btn>
+              {file && <span className="truncate text-sm text-slate-600">{file.name} · {fmtSize(file.size)}</span>}
+            </div>
+            {err && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+            {slides && (
+              <>
+                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                  <span className="font-semibold text-slate-700">{slides.length}장 중 {chosen.length}장 선택</span>
+                  <button className="text-navy-600 hover:underline" onClick={() => setPick(Object.fromEntries(slides.map((s) => [s.no, true])))}>모두 선택</button>
+                  <button className="text-navy-600 hover:underline" onClick={() => setPick({})}>모두 해제</button>
+                  <label className="ml-auto inline-flex items-center gap-1.5"><input type="checkbox" checked={withPics} onChange={(e) => setWithPics(e.target.checked)} /> 그림도 가져오기</label>
+                  <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} /> 원본 파일도 첨부</label>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">전체 회의 PPT를 고른 경우, 우리 부서 장만 골라 주세요. (그래프는 글자만 가져와집니다)</p>
+                <ul className="mt-3 divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+                  {slides.map((s) => (
+                    <li key={s.no}>
+                      <label className={`flex cursor-pointer items-start gap-3 px-3 py-2 hover:bg-slate-50 ${pick[s.no] ? '' : 'opacity-60'}`}>
+                        <input type="checkbox" className="mt-1" checked={!!pick[s.no]} onChange={(e) => setPick({ ...pick, [s.no]: e.target.checked })} />
+                        <span className="w-10 shrink-0 text-xs font-semibold text-slate-400">{s.no}장</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-slate-800">{s.title || '(제목 없음)'}{s.hidden && <span className="ml-1.5 text-xs font-normal text-slate-400">(숨긴 장)</span>}</span>
+                          <span className="block truncate text-xs text-slate-400">{lines(s.content).filter(filled).slice(0, 2).join(' · ') || '글 없음'}</span>
+                        </span>
+                        {s.picCount > 0 && <span className="shrink-0 text-xs text-slate-400"><Icon name="Image" className="inline h-3.5 w-3.5" /> {s.picCount}</span>}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
+            {busy && <span className="mr-auto inline-flex items-center gap-1.5 text-sm text-slate-500"><Icon name="Loader2" className="h-4 w-4 animate-spin" /> {busy}</span>}
+            <Btn disabled={!!busy} onClick={onClose}>취소</Btn>
+            <Btn variant="primary" disabled={!!busy || !chosen.length} onClick={run}><Icon name="Download" className="h-4 w-4" /> 선택한 {chosen.length}장 가져오기</Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ============================================================
+   * 섹션별 보기 / 작성
+   * ============================================================ */
+  const th = 'border border-slate-300 bg-sheet-head px-2 py-1.5 text-center font-bold text-white';
+  const tdc = 'border border-slate-300 px-2 py-1.5 align-middle';
+
+  /* ---- Agenda ---- */
+  function AgendaTables({ d, compact }) {
+    const tasks = (d.tasks || []).filter((t) => filled(t.dept) || filled(t.task));
+    const span = (i, key) => { let n = 1; while (i + n < tasks.length && tasks[i + n][key] === tasks[i][key]) n++; return n; };
+    return (
+      <div className={compact ? 'space-y-3 text-[12.5px]' : 'space-y-5 text-sm'}>
+        <table className="w-full border-collapse">
+          <colgroup><col className="w-[16%]" /><col /><col className="w-[18%]" /></colgroup>
+          <thead><tr><th className={th}>구 분</th><th className={th}>내 용</th><th className={th}>발표자</th></tr></thead>
+          <tbody>
+            {(d.chapters || []).map((c) => (
+              <tr key={c.id}>
+                <td className={`${tdc} bg-navy-50 text-center font-bold text-navy-800`}>{c.chapter}</td>
+                <td className={tdc}><TextBlock text={c.content} /></td>
+                <td className={`${tdc} text-center font-semibold`}>{c.presenter}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {tasks.length > 0 && (
+          <table className="mx-auto w-[86%] border-collapse">
+            <colgroup><col className="w-[15%]" /><col className="w-[15%]" /><col /></colgroup>
+            <thead><tr><th colSpan={2} className={th}>구 분</th><th className={th}>과 제</th></tr></thead>
+            <tbody>
+              {tasks.map((t, i) => (
+                <tr key={t.id}>
+                  {(i === 0 || tasks[i - 1].biz !== t.biz) && <td rowSpan={span(i, 'biz')} className={`${tdc} bg-navy-50 text-center font-bold text-navy-800 break-keep`}>{t.biz}</td>}
+                  <td className={`${tdc} text-center font-semibold break-keep`}>{t.dept}</td>
+                  <td className={tdc}><TextBlock text={t.task} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {d.images?.length > 0 && <MeetingImages.Strip images={d.images} size={compact ? 150 : 180} />}
+      </div>
+    );
+  }
+  function ListEditor({ items, onChange, fields, addLabel, make }) {
+    const set = (id, f, v) => onChange(items.map((x) => (x.id === id ? { ...x, [f]: v } : x)));
+    const move = (i, dir) => { const n = [...items]; [n[i], n[i + dir]] = [n[i + dir], n[i]]; onChange(n); };
+    return (
+      <div className="space-y-2">
+        {items.map((x, i) => (
+          <div key={x.id} className="flex items-start gap-2 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+            <span className="mt-2 w-5 shrink-0 text-center text-xs font-semibold text-slate-400">{i + 1}</span>
+            <div className="grid min-w-0 flex-1 gap-2" style={{ gridTemplateColumns: fields.map((f) => f.w || '1fr').join(' ') }}>
+              {fields.map((f) => f.type === 'text'
+                ? <AutoText key={f.id} value={x[f.id]} onChange={(v) => set(x.id, f.id, v)} placeholder={f.ph} minRows={f.rows || 2} />
+                : f.type === 'select'
+                  ? <select key={f.id} value={x[f.id] || ''} onChange={(e) => set(x.id, f.id, e.target.value)} className={inputCls}>{f.options.map((o) => <option key={o}>{o}</option>)}</select>
+                  : f.type === 'images'
+                    ? <div key={f.id} style={{ gridColumn: '1 / -1' }}><MeetingImages.Editor kind="monthly" images={x.images || []} onChange={(imgs) => onChange(items.map((y) => (y.id === x.id ? { ...y, images: imgs } : y)))} /></div>
+                    : <input key={f.id} value={x[f.id] || ''} onChange={(e) => set(x.id, f.id, e.target.value)} placeholder={f.ph} className={inputCls} />)}
+            </div>
+            <div className="flex shrink-0 flex-col gap-0.5">
+              <button onClick={() => move(i, -1)} disabled={i === 0} title="위로" className="rounded p-1 text-slate-400 hover:bg-white disabled:opacity-30"><Icon name="ArrowUp" className="h-4 w-4" /></button>
+              <button onClick={() => move(i, 1)} disabled={i === items.length - 1} title="아래로" className="rounded p-1 text-slate-400 hover:bg-white disabled:opacity-30"><Icon name="ArrowDown" className="h-4 w-4" /></button>
+              <button onClick={() => onChange(items.filter((y) => y.id !== x.id))} title="삭제" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="Trash2" className="h-4 w-4" /></button>
+            </div>
+          </div>
+        ))}
+        <button onClick={() => onChange([...items, make()])} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-500 hover:bg-slate-100 hover:text-navy-700">
+          <Icon name="Plus" className="h-4 w-4" /> {addLabel}
+        </button>
+      </div>
+    );
+  }
+  function AgendaEditor({ draft, setDraft }) {
+    const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
+    return (
+      <div className="space-y-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-semibold text-slate-500">회의일<input type="date" value={draft.meetingDate || ''} onChange={(e) => set('meetingDate', e.target.value)} className={`${inputCls} mt-1`} /></label>
+          <label className="text-xs font-semibold text-slate-500">회의 제목 (비우면 자동)<input value={draft.title || ''} onChange={(e) => set('title', e.target.value)} placeholder="예: 2026년 9월 경영회의" className={`${inputCls} mt-1`} /></label>
+          <label className="text-xs font-semibold text-slate-500">작성 부서<input value={draft.org || ''} onChange={(e) => set('org', e.target.value)} className={`${inputCls} mt-1`} /></label>
+        </div>
+        <div>
+          <h4 className="mb-2 text-sm font-bold text-slate-700">□ Agenda (구분 · 내용 · 발표자)</h4>
+          <ListEditor items={draft.chapters || []} onChange={(v) => set('chapters', v)} addLabel="Agenda 줄 추가"
+            make={() => ({ id: uid(), chapter: `Chapter ${(draft.chapters || []).length + 1}`, content: '', presenter: '' })}
+            fields={[{ id: 'chapter', w: '120px', ph: '구분' }, { id: 'content', type: 'text', ph: '□ 내용 (한 줄에 하나씩)' }, { id: 'presenter', w: '140px', ph: '발표자' }]} />
+        </div>
+        <div>
+          <h4 className="mb-2 text-sm font-bold text-slate-700">핵심 과제 (구분 · 부서 · 과제)</h4>
+          <ListEditor items={draft.tasks || []} onChange={(v) => set('tasks', v)} addLabel="과제 줄 추가"
+            make={() => ({ id: uid(), biz: (draft.tasks || []).slice(-1)[0]?.biz || '', dept: '', task: '' })}
+            fields={[{ id: 'biz', w: '130px', ph: '구분 (예: 골프장 사업)' }, { id: 'dept', w: '130px', ph: '부서' }, { id: 'task', type: 'text', rows: 1, ph: '- 과제' }]} />
+          <p className="mt-1 text-[11px] text-slate-400">같은 '구분'이 이어지면 표에서 한 칸으로 합쳐 보입니다.</p>
+        </div>
+        <div><h4 className="mb-2 text-sm font-bold text-slate-700">이미지</h4><MeetingImages.Editor kind="monthly" images={draft.images || []} onChange={(v) => set('images', v)} /></div>
+      </div>
+    );
+  }
+
+  /* ---- 전월 Review ---- */
+  function reviewTitle(d, info) { return filled(d.title) ? d.title.trim() : `[${info.pm}월 경영회의 REVIEW 및 F/U]`; }
+  const stateCls = (s) => ({ 완료: 'bg-emerald-100 text-emerald-800', 지연: 'bg-rose-100 text-rose-700', 보류: 'bg-slate-200 text-slate-600', 검토: 'bg-amber-100 text-amber-800' }[s] || 'bg-navy-50 text-navy-700');
+  function ReviewHead({ info, compact }) {
+    return (
+      <>
+        <colgroup><col className="w-[11%]" /><col className="w-[36%]" /><col /><col className="w-[8%]" /></colgroup>
+        <thead>
+          <tr><th className={`${th} ${compact ? 'text-[12.5px]' : ''}`}>구분</th><th className={th}>{info.pm}월 경영회의 지시사항</th><th className={th}>현황</th><th className={th}>진행</th></tr>
+        </thead>
+      </>
+    );
+  }
+  function ReviewRow({ r, compact, unitIndex }) {
+    return (
+      <tr data-unit={unitIndex} className="align-top">
+        <td className={`${tdc} bg-navy-50 text-center font-bold text-navy-800 break-keep`}>{r.dept}</td>
+        <td className={tdc}><TextBlock text={r.order} /></td>
+        <td className={tdc}><TextBlock text={r.status} />{r.images?.length > 0 && <div className="mt-1.5"><MeetingImages.Strip images={r.images} size={compact ? 90 : 110} /></div>}</td>
+        <td className={`${tdc} text-center`}>{r.state && <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-bold ${stateCls(r.state)}`}>{r.state}</span>}</td>
+      </tr>
+    );
+  }
+  function ReviewTable({ d, info, compact }) {
+    const rows = (d.rows || []).filter((r) => filled(r.order) || filled(r.status) || filled(r.dept));
+    return (
+      <div className={compact ? 'text-[12.5px]' : 'text-sm'}>
+        <table className="w-full border-collapse"><ReviewHead info={info} compact={compact} /><tbody>{rows.map((r) => <ReviewRow key={r.id} r={r} compact={compact} />)}</tbody></table>
+        {d.images?.length > 0 && <div className="mt-3"><MeetingImages.Strip images={d.images} size={160} /></div>}
+      </div>
+    );
+  }
+  function ReviewEditor({ draft, setDraft, info }) {
+    const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
+    return (
+      <div className="space-y-4">
+        <label className="block text-xs font-semibold text-slate-500">제목 (비우면 '{reviewTitle({}, info)}')<input value={draft.title || ''} onChange={(e) => set('title', e.target.value)} className={`${inputCls} mt-1`} /></label>
+        <ListEditor items={draft.rows || []} onChange={(v) => set('rows', v)} addLabel="지시사항 줄 추가"
+          make={() => ({ id: uid(), dept: '', order: '', status: '', state: '진행', images: [] })}
+          fields={[{ id: 'dept', w: '120px', ph: '구분 (예: 청평)' }, { id: 'order', type: 'text', ph: `${info.pm}월 경영회의 지시사항` }, { id: 'status', type: 'text', ph: '현황' }, { id: 'state', type: 'select', w: '90px', options: REVIEW_STATES }, { id: 'images', type: 'images' }]} />
+        <div><h4 className="mb-2 text-sm font-bold text-slate-700">이미지 (표 아래)</h4><MeetingImages.Editor kind="monthly" images={draft.images || []} onChange={(v) => set('images', v)} /></div>
+      </div>
+    );
+  }
+
+  /* ---- 실적 표 ---- */
+  function PerfTable({ d, t, info, compact, edit, setCell, onPaste }) {
+    const tb = d.tables?.[t.id] || {};
+    const { rows, total } = perfRows(d.layout || DEFAULT_LAYOUT, tb);
+    const a = t.est ? '실적(E)' : '실적';
+    const cls = compact ? 'text-[12px]' : 'text-[13px]';
+    const hd = `${th} !py-1`;
+    let editRow = -1;
+    const cell = (r, f) => {
+      if (!edit || !r.editable) return null;
+      const v = getV(tb, r.id)[f];
+      const ri = r._ei, ci = VAL_FIELDS.findIndex(([x]) => x === f);
+      return <input value={v ?? ''} inputMode="decimal" data-r={ri} data-c={ci}
+        onChange={(e) => setCell(t.id, r.id, f, e.target.value)}
+        onPaste={(e) => onPaste(e, t.id, ri, ci)}
+        className="w-full min-w-0 rounded border border-amber-300 bg-amber-50/60 px-1 py-0.5 text-right tabular-nums focus:border-navy-500 focus:outline-none" />;
+    };
+    rows.forEach((r) => { if (r.editable) r._ei = ++editRow; });
+    const neg = (v) => (v != null && v < 0 ? 'text-rose-600' : '');
+    const nums = (r, [tf, af, pf]) => {
+      const T = r.v[tf], A = r.v[af], P = r.v[pf];
+      const d1 = A == null || P == null ? null : A - P;
+      return [
+        <td key={tf} className={`${tdc} text-right tabular-nums`}>{cell(r, tf) || fmtInt(T)}</td>,
+        <td key={af} className={`${tdc} text-right font-semibold tabular-nums`}>{cell(r, af) || fmtInt(A)}</td>,
+        <td key="r" className={`${tdc} text-right tabular-nums`}>{fmtPct(ratio(A, T))}</td>,
+        <td key={pf} className={`${tdc} text-right tabular-nums`}>{cell(r, pf) || fmtInt(P)}</td>,
+        <td key="d" className={`${tdc} text-right tabular-nums ${neg(d1)}`}>{fmtInt(d1)}</td>,
+        <td key="g" className={`${tdc} text-right tabular-nums ${neg(growth(A, P))}`}>{fmtPct(growth(A, P))}</td>,
+      ];
+    };
+    const rowCls = (r) => (r.kind === 'group' ? 'bg-navy-50/70 font-bold' : r.kind === 'total' ? 'bg-amber-50 font-bold' : r.kind === 'grand' ? 'bg-amber-100/80 font-bold' : '');
+    const s1 = summaryLine('매  출  액', total.sa, total.st, total.sp), s2 = summaryLine('영업이익', total.oa, total.ot, total.op);
+    return (
+      <div className={cls}>
+        <div className="mb-1 flex items-end justify-between">
+          <h3 className={`font-bold text-navy-800 ${compact ? 'text-base' : 'text-lg'}`}>{perfTitle(d, t, info)}</h3>
+          <span className="text-[11px] text-slate-500">[단위 : 백만원]</span>
+        </div>
+        <table className="w-full table-fixed border-collapse">
+          <colgroup><col className="w-[4%]" /><col className="w-[11%]" />{Array.from({ length: 12 }, (_, i) => <col key={i} />)}</colgroup>
+          <thead>
+            <tr><th rowSpan={3} colSpan={2} className={hd}>구 분</th><th colSpan={6} className={hd}>매출액</th><th colSpan={6} className={hd}>영업이익</th></tr>
+            <tr>{[0, 1].map((k) => ['목표', a, '달성률', `${info.yy - 1}년`].map((h) => <th key={k + h} rowSpan={2} className={hd}>{h}</th>).concat(<th key={`${k}y`} colSpan={2} className={hd}>YoY</th>))}</tr>
+            <tr>{[0, 1].map((k) => [<th key={`${k}a`} className={hd}>증감액</th>, <th key={`${k}b`} className={hd}>증감률</th>])}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.id + i} className={rowCls(r)}>
+                {r.kind === 'sub'
+                  ? <><td className={`${tdc} ${r.g.core ? '' : 'bg-slate-50'}`} /><td className={`${tdc} text-center`}>{r.name}</td></>
+                  : <td colSpan={2} className={`${tdc} text-center`}>{r.name}</td>}
+                {nums(r, ['st', 'sa', 'sp'])}{nums(r, ['ot', 'oa', 'op'])}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {(s1 || s2) && (
+          <div className="mt-2 rounded-lg bg-navy-50 px-3 py-2 font-semibold text-navy-800">
+            {s1 && <div className="whitespace-pre">{s1}</div>}{s2 && <div className="whitespace-pre">{s2}</div>}
+          </div>
+        )}
+        {!edit && filled(tb.note) && <TextBlock text={tb.note} className="mt-2 text-slate-700" />}
+      </div>
+    );
+  }
+  function PerfEditor({ draft, setDraft, info }) {
+    const [tab, setTab] = useState('mo');
+    const t = PERF_TABLES.find((x) => x.id === tab);
+    const L = draft.layout || DEFAULT_LAYOUT;
+    const setTb = (tid, fn) => setDraft((d) => { const n = clone(d); n.tables ||= {}; n.tables[tid] ||= { values: {} }; n.tables[tid].values ||= {}; fn(n.tables[tid]); return n; });
+    const setCell = (tid, rid, f, v) => setTb(tid, (tb) => { tb.values[rid] = { ...(tb.values[rid] || {}), [f]: v }; });
+    const editableRows = () => perfRows(L, draft.tables?.[tab] || {}).rows.filter((r) => r.editable);
+    // 엑셀에서 여러 칸을 복사해 붙여넣으면 그 칸부터 오른쪽·아래로 채웁니다.
+    const onPaste = (e, tid, r0, c0) => {
+      const text = e.clipboardData.getData('text');
+      if (!/[\t\n]/.test(text.trim())) return;
+      e.preventDefault();
+      const grid = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
+      const rows = editableRows();
+      setTb(tid, (tb) => grid.forEach((cols, i) => cols.forEach((v, j) => {
+        const r = rows[r0 + i], f = VAL_FIELDS[c0 + j];
+        if (r && f) tb.values[r.id] = { ...(tb.values[r.id] || {}), [f[0]]: parseNum(v) };
+      })));
+    };
+    const setLayout = (fn) => setDraft((d) => { const n = clone(d); n.layout = clone(n.layout || DEFAULT_LAYOUT); fn(n.layout); return n; });
+    const tb = draft.tables?.[tab] || {};
+    return (
+      <div className="space-y-4">
+        <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+          {PERF_TABLES.map((x) => (
+            <button key={x.id} onClick={() => setTab(x.id)} className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${tab === x.id ? 'bg-white text-navy-700 shadow-sm' : 'text-slate-500'}`}>{perfTitle(draft, x, info)}</button>
+          ))}
+        </div>
+        <label className="block text-xs font-semibold text-slate-500">표 제목 (비우면 '{perfTitle({}, t, info)}')
+          <input value={tb.title || ''} onChange={(e) => setTb(tab, (x) => { x.title = e.target.value; })} className={`${inputCls} mt-1`} />
+        </label>
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+          노란 칸에 <b>목표 · 실적 · 전년</b>만 넣으면 달성률·증감액·증감률·구분 합계·합계·총계와 아래 요약 문장이 자동으로 계산됩니다. (단위: 백만원, 손실은 -123 또는 (123))<br />
+          엑셀에서 여러 칸을 복사해 첫 칸에 붙여넣으면 오른쪽·아래로 한 번에 채워집니다. 칸 순서: 매출액 목표·실적·전년 → 영업이익 목표·실적·전년
+        </p>
+        <div className="overflow-x-auto"><div className="min-w-[900px]"><PerfTable d={draft} t={t} info={info} edit setCell={setCell} onPaste={onPaste} /></div></div>
+        <label className="block text-xs font-semibold text-slate-500">설명 · 주석 (예: ※ 영업이익 감소사유)
+          <AutoText value={tb.note} onChange={(v) => setTb(tab, (x) => { x.note = v; })} placeholder={'※ 영업이익 감소사유 :\n1) ...'} className="mt-1" minRows={3} />
+        </label>
+        <details className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-700">표의 구분·행 바꾸기 (네 표 공통)</summary>
+          <div className="mt-3 space-y-3">
+            {L.groups.map((g, gi) => (
+              <div key={g.id} className="rounded-lg bg-white p-2.5 ring-1 ring-slate-200">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input value={g.name} onChange={(e) => setLayout((l) => { l.groups[gi].name = e.target.value; })} className={`${inputCls} !w-48 font-semibold`} />
+                  <label className="inline-flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={g.core} onChange={(e) => setLayout((l) => { l.groups[gi].core = e.target.checked; })} /> 합계에 포함</label>
+                  <button onClick={() => setLayout((l) => { l.groups.splice(gi, 1); })} className="ml-auto text-xs text-rose-600 hover:underline">구분 삭제</button>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {g.rows.map((r, ri) => (
+                    <span key={r.id} className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 py-0.5 pl-1 pr-0.5">
+                      <input value={r.name} onChange={(e) => setLayout((l) => { l.groups[gi].rows[ri].name = e.target.value; })} className="w-28 rounded border border-slate-200 px-1.5 py-0.5 text-sm" />
+                      <button onClick={() => setLayout((l) => { l.groups[gi].rows.splice(ri, 1); })} title="행 삭제" className="rounded p-0.5 text-slate-400 hover:text-rose-600"><Icon name="X" className="h-3.5 w-3.5" /></button>
+                    </span>
+                  ))}
+                  <button onClick={() => setLayout((l) => { l.groups[gi].rows.push({ id: uid(), name: '새 행' }); })} className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-xs font-semibold text-navy-600 hover:bg-navy-50"><Icon name="Plus" className="h-3.5 w-3.5" /> 행 추가</button>
+                </div>
+              </div>
+            ))}
+            <button onClick={() => setLayout((l) => { l.groups.push({ id: uid(), name: '새 구분', core: true, rows: [] }); })} className="inline-flex items-center gap-1 text-sm font-semibold text-navy-600 hover:underline"><Icon name="Plus" className="h-4 w-4" /> 구분 추가</button>
+            <p className="text-[11px] text-slate-400">하위 행이 없는 구분은 그 줄에 직접 숫자를 넣습니다. 행을 지워도 넣은 숫자는 이력에 남습니다.</p>
+          </div>
+        </details>
+        <div><h4 className="mb-2 text-sm font-bold text-slate-700">이미지 (실적 보고 끝에)</h4><MeetingImages.Editor kind="monthly" images={draft.images || []} onChange={(v) => setDraft((d) => ({ ...d, images: v }))} /></div>
+      </div>
+    );
+  }
+
+  /* ---- 자유 페이지 (사업부 보고) ---- */
+  function SlideView({ s, compact }) {
+    return (
+      <div>
+        {filled(s.title) && <h3 className={`mb-2 border-b-2 border-sheet-head pb-1 font-bold text-navy-800 ${compact ? 'text-base' : 'text-lg'}`}>{s.title}</h3>}
+        <RichText text={s.content} className={compact ? 'text-[13px] text-slate-700' : 'text-sm text-slate-700'} />
+        {s.images?.length > 0 && <div className="mt-2"><MeetingImages.Strip images={s.images} size={compact ? 150 : 200} /></div>}
+      </div>
+    );
+  }
+  function SlideEditor({ slide, onSave, onCancel }) {
+    const [draft, setDraft] = useState({ title: slide.title || '', content: slide.content || '', images: slide.images || [] });
+    const ref = useRef(null);
+    const cancel = () => { MeetingImages.discard(draft.images.filter((i) => i.fresh).map((i) => i.path)); onCancel(); };
+    const empty = !draft.title.trim() && !draft.content.trim() && !draft.images.length;
+    return (
+      <div className="space-y-2 rounded-xl bg-amber-50/50 p-3 ring-1 ring-amber-200">
+        <input autoFocus value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="페이지 제목 (예: 1. 실적보고_골프장)"
+          className={`${inputCls} font-semibold`} />
+        <textarea ref={ref} value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+          onPaste={(e) => {
+            // 엑셀에서 복사한 칸(탭으로 나뉨)은 'a | b | c' 표 모양으로 바꿔 넣습니다
+            const t = e.clipboardData.getData('text');
+            if (!t.includes('\t')) return;
+            e.preventDefault();
+            const conv = t.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t').map((c) => c.trim()).join(' | ')).join('\n');
+            const el = e.target, st = el.selectionStart, en = el.selectionEnd;
+            setDraft((d) => ({ ...d, content: d.content.slice(0, st) + conv + d.content.slice(en) }));
+          }}
+          rows={Math.max(6, lines(draft.content).length + 1)}
+          placeholder={'내용을 자유롭게 적어 주세요. 줄바꿈·띄어쓰기·기호(◇ □ ▶ - ①)가 그대로 보입니다.\n◇ 매출액\n  - 9월 누적 추정 ...\n\n표는 칸을 | 로 나눠 적으면 됩니다 (엑셀에서 복사해 붙여넣어도 자동으로 바뀝니다)\n구분 | 계획 | 실적\n재료비 | 913 | 813'}
+          className={`${inputCls} resize-y leading-relaxed`} />
+        <MeetingImages.Editor kind="monthly" images={draft.images} pasteTarget={ref} onChange={(imgs) => setDraft((d) => ({ ...d, images: imgs }))} />
+        <div className="flex justify-end gap-2">
+          <Btn onClick={cancel}>취소</Btn>
+          <Btn variant="primary" disabled={empty} onClick={() => onSave(draft)}><Icon name="Save" className="h-4 w-4" /> 저장</Btn>
+        </div>
+      </div>
+    );
+  }
+  function SlidesSheet({ doc, canEdit, actions }) {
+    const [editing, setEditing] = useState(null);
+    const [del, setDel] = useState(null);
+    const slides = doc.slides || [];
+    return (
+      <div className="space-y-4">
+        {slides.length === 0 && !canEdit && <p className="rounded-lg bg-slate-50 py-8 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</p>}
+        {slides.map((s, i) => (
+          <div key={s.id} className="group rounded-xl border border-slate-200 p-4">
+            {editing === s.id
+              ? <SlideEditor slide={s} onCancel={() => setEditing(null)} onSave={async (d) => { if (await actions.saveSlide(s, d)) setEditing(null); }} />
+              : (
+                <>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-400">{i + 1}쪽{s.from ? ` · ${s.from}` : ''}</span>
+                    {canEdit && (
+                      <div className="flex gap-0.5 transition md:opacity-0 md:group-hover:opacity-100">
+                        <button onClick={() => actions.moveSlide(s, -1)} disabled={i === 0} title="위로" className="rounded p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><Icon name="ArrowUp" className="h-4 w-4" /></button>
+                        <button onClick={() => actions.moveSlide(s, 1)} disabled={i === slides.length - 1} title="아래로" className="rounded p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><Icon name="ArrowDown" className="h-4 w-4" /></button>
+                        <button onClick={() => setEditing(s.id)} title="수정" className="rounded p-1.5 text-slate-400 hover:bg-navy-50 hover:text-navy-700"><Icon name="Pencil" className="h-4 w-4" /></button>
+                        <button onClick={() => setDel(s.id)} title="삭제" className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="Trash2" className="h-4 w-4" /></button>
+                      </div>
+                    )}
+                  </div>
+                  <SlideView s={s} />
+                  {s.updatedBy && <p className="mt-2 text-[11px] text-slate-400">최종 수정 {who(s.updatedBy)} · {fmtDT(s.updatedAt)}</p>}
+                  {del === s.id && (
+                    <div className="mt-2 flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                      이 페이지를 삭제할까요? (이력에 내용이 남습니다)
+                      <Btn variant="danger" className="ml-auto !py-1" onClick={() => { setDel(null); actions.deleteSlide(s); }}>삭제</Btn>
+                      <Btn className="!py-1" onClick={() => setDel(null)}>취소</Btn>
+                    </div>
+                  )}
+                </>
+              )}
+          </div>
+        ))}
+        {canEdit && (editing === 'new'
+          ? <SlideEditor slide={{}} onCancel={() => setEditing(null)} onSave={async (d) => { if (await actions.addSlide(d)) setEditing(null); }} />
+          : <div className="flex flex-wrap gap-2">
+              <Btn onClick={() => setEditing('new')}><Icon name="Plus" className="h-4 w-4" /> 페이지 추가</Btn>
+              <Btn onClick={actions.openImport}><Icon name="Presentation" className="h-4 w-4" /> PPT에서 가져오기</Btn>
+            </div>)}
+      </div>
+    );
+  }
+
+  /* 읽기 전용 섹션 내용 (전체 보기·월별 등) */
+  function SectionView({ sec, d, info, compact }) {
+    if (!d || !isWritten(sec, d)) return <p className="rounded-lg bg-slate-50 py-6 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</p>;
+    if (sec.type === 'agenda') return <AgendaTables d={d} compact={compact} />;
+    if (sec.type === 'review') return <><h3 className="mb-2 font-bold text-navy-800">{reviewTitle(d, info)}</h3><ReviewTable d={d} info={info} compact={compact} /></>;
+    if (sec.type === 'perf') return (
+      <div className="space-y-6 overflow-x-auto">
+        {PERF_TABLES.map((t) => <div key={t.id} className="min-w-[860px]"><PerfTable d={d} t={t} info={info} compact={compact} /></div>)}
+        {d.images?.length > 0 && <MeetingImages.Strip images={d.images} size={160} />}
+      </div>
+    );
+    const ss = (d.slides || []).filter((s) => filled(s.title) || filled(s.content) || s.images?.length);
+    return <div className="space-y-5">{ss.map((s) => <SlideView key={s.id} s={s} compact={compact} />)}</div>;
+  }
+
+  /* ============================================================
+   * 인쇄 · PDF · PPT (assets/print-preview.js) — 장(슬라이드)마다 한 쪽
+   * ============================================================ */
+  function pageHead(kicker, title, right) {
+    return (
+      <div className="mb-3 flex items-end justify-between gap-4 border-b-2 border-sheet-head pb-2">
+        <div><p className="text-[11px] font-semibold text-fairway-600">{kicker}</p><h2 className="mt-0.5 text-xl font-bold text-slate-900">{title}</h2></div>
+        {right && <p className="text-sm text-slate-600">{right}</p>}
+      </div>
+    );
+  }
+  /* 한 덩어리 = 쪽을 넘기지 않는 내용 (넘치면 그 쪽만 살짝 줄여서 맞춤) */
+  function wholeReport(key, name, head, body) {
+    return {
+      key, name, units: [0], blockCount: () => 0,
+      renderHead: () => head, renderContHead: () => null,
+      renderTable: () => <div data-unit="0">{body}</div>,
+    };
+  }
+  /* 글이 긴 페이지 = 줄 단위로 다음 쪽에 이어 씀 */
+  function slideReport(key, name, kicker, s) {
+    const blocks = [...contentBlocks(s.content), ...(s.images?.length ? [{ t: 'img' }] : [])];
+    return {
+      key, name, units: [0], blockCount: () => blocks.length,
+      renderHead: () => pageHead(kicker, s.title || ' '),
+      renderContHead: () => <p className="mb-2 text-xs font-semibold text-slate-500">{kicker} · {s.title} (이어서)</p>,
+      renderTable: (pieces) => {
+        const p = pieces[0] || { from: 0, to: Infinity };
+        return (
+          <div data-unit="0"><div data-blocks="" className="text-[13.5px] leading-relaxed text-slate-800">
+            {blocks.slice(p.from, p.to).map((b, i) => b.t === 'l'
+              ? <div key={i} className="min-h-[1.4em] whitespace-pre-wrap break-words">{b.s}</div>
+              : b.t === 'tbl' ? <div key={i}><MiniTable rows={b.rows} /></div>
+              : <div key={i} className="pt-2"><MeetingImages.Strip images={s.images} size={s.images.length > 2 ? 190 : 260} /></div>)}
+          </div></div>
+        );
+      },
+    };
+  }
+  function buildReports(secs, docs, info, key) {
+    const agenda = docs.agenda || {};
+    const meetingTitle = filled(agenda.title) ? agenda.title.trim() : `${info.y}년 ${info.m}월 경영회의`;
+    const out = [];
+    const all = secs.length === SECTIONS.length;
+    if (all) out.push(wholeReport('cover', `${meetingTitle} 표지`, null, (
+      <div className="flex h-[175mm] flex-col items-center justify-center text-center">
+        <img src="./assets/daekyo-ds-logo.png" alt="" className="mb-10 h-14 w-auto" />
+        <h1 className="text-4xl font-bold text-navy-800">{meetingTitle}</h1>
+        <p className="mt-6 text-lg text-slate-600">{agenda.org || ORG}</p>
+        {agenda.meetingDate && <p className="mt-2 text-base text-slate-500">{fmtDate(agenda.meetingDate)}</p>}
+      </div>
+    )));
+    secs.forEach((sec) => {
+      const d = docs[sec.id];
+      if (!d || !isWritten(sec, d)) { if (!all) out.push(wholeReport(sec.id, sec.name, pageHead(meetingTitle, sec.name), <p className="text-sm text-slate-400">아직 작성된 내용이 없습니다.</p>)); return; }
+      if (sec.type === 'agenda') out.push(wholeReport('agenda', 'Agenda', pageHead(meetingTitle, '□ Agenda', agenda.meetingDate ? fmtDate(agenda.meetingDate) : ''), <AgendaTables d={d} compact />));
+      else if (sec.type === 'review') {
+        const rows = (d.rows || []).filter((r) => filled(r.order) || filled(r.status) || filled(r.dept));
+        out.push({
+          key: 'review', name: reviewTitle(d, info), units: rows, blockCount: () => 0,
+          renderHead: () => pageHead(meetingTitle, reviewTitle(d, info)),
+          renderContHead: () => <p className="mb-2 text-xs font-semibold text-slate-500">{reviewTitle(d, info)} (이어서)</p>,
+          renderTable: (pieces) => (
+            <div className="text-[12.5px]">
+              <table className="w-full border-collapse"><ReviewHead info={info} compact /><tbody>{pieces.map((p) => <ReviewRow key={p.u} r={rows[p.u]} unitIndex={p.u} compact />)}</tbody></table>
+              {pieces.length && pieces[pieces.length - 1].u === rows.length - 1 && d.images?.length > 0 && <div className="mt-3"><MeetingImages.Strip images={d.images} size={150} /></div>}
+            </div>
+          ),
+        });
+      } else if (sec.type === 'perf') {
+        PERF_TABLES.forEach((t) => out.push(wholeReport(`perf-${t.id}`, perfTitle(d, t, info), pageHead(meetingTitle, '실적 보고'), <PerfTable d={d} t={t} info={info} compact />)));
+        if (d.images?.length) out.push(wholeReport('perf-img', '실적 보고 이미지', pageHead(meetingTitle, '실적 보고'), <MeetingImages.Strip images={d.images} size={260} />));
+      } else {
+        const kicker = `${meetingTitle} · ${sec.parent ? `${sec.parent} · ` : ''}${sec.name}`;
+        (d.slides || []).filter((s) => filled(s.title) || filled(s.content) || s.images?.length)
+          .forEach((s, i) => out.push(slideReport(`${sec.id}-${s.id}`, `${sec.name} ${i + 1}`, kicker, s)));
+      }
+    });
+    if (!out.length) out.push(wholeReport('empty', meetingTitle, pageHead(meetingTitle, '내용 없음'), <p className="text-sm text-slate-400">아직 작성된 내용이 없습니다.</p>));
+    return out;
+  }
+
+  /* ============================================================
+   * 화면 틀: 섹션 탭 · 사이드바 · 연간 현황
+   * ============================================================ */
+  function SectionTabs({ unitId, setUnitId, docs, canEdit }) {
+    const ms = monthSummary(docs);
+    return (
+      <div className="-mx-4 mb-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <div className="flex w-max items-center gap-1.5 rounded-xl bg-white p-1.5 ring-1 ring-slate-200">
+          <button onClick={() => setUnitId('all')}
+            className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${unitId === 'all' ? 'bg-navy-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+            전체 보기 <span className={`ml-1 text-xs ${unitId === 'all' ? 'text-navy-100' : 'text-slate-400'}`}>{ms.written}/{ms.count}</span>
+          </button>
+          {GROUPS.map((g) => (
+            <React.Fragment key={g}>
+              <span className="mx-0.5 h-6 w-px bg-slate-200" />
+              <span className="px-1 text-[11px] font-semibold text-slate-400">{g}</span>
+              {SECTIONS.filter((s) => s.group === g).map((s) => {
+                const active = unitId === s.id, w = isWritten(s, docs?.[s.id]);
+                return (
+                  <button key={s.id} onClick={() => setUnitId(s.id)}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${active ? 'bg-navy-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${w ? (active ? 'bg-emerald-300' : 'bg-fairway-500') : (active ? 'bg-white/40' : 'bg-slate-300')}`} />
+                    {s.name}
+                    {canEdit(s) && <Icon name="PencilLine" className={`h-3.5 w-3.5 ${active ? 'text-white/70' : 'text-navy-400'}`} />}
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  function PeriodNav({ year, month, yearDocs, onYear, onMonth, thisKey }) {
+    return (
+      <nav className="space-y-5">
+        <div className="flex items-center justify-between rounded-xl bg-white p-1.5 ring-1 ring-slate-200">
+          <button onClick={() => onYear(year - 1)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="이전 연도"><Icon name="ChevronLeft" className="h-4 w-4" /></button>
+          <span className="text-base font-bold text-navy-800">{year}년</span>
+          <button onClick={() => onYear(year + 1)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="다음 연도"><Icon name="ChevronRight" className="h-4 w-4" /></button>
+        </div>
+        <div>
+          <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">회의 월 · 작성 칸</h3>
+          <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-1">
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => {
+              const k = monthKey(year, m), docs = yearDocs[k] || {}, ms = monthSummary(docs), active = m === month;
+              const date = docs.agenda?.meetingDate;
+              return (
+                <li key={m}>
+                  <button onClick={() => onMonth(m)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${active ? 'bg-navy-700 text-white shadow' : 'bg-white ring-1 ring-slate-200 hover:bg-slate-50'}`}>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-1.5 text-sm font-bold">{m}월 회의
+                        {k === thisKey && <span className={`rounded px-1.5 text-[10px] font-semibold ${active ? 'bg-white/20' : 'bg-fairway-50 text-fairway-700'}`}>이번 달</span>}
+                      </div>
+                      {date && <div className={`text-xs ${active ? 'text-navy-100' : 'text-slate-400'}`}>{fmtDate(date)}</div>}
+                    </div>
+                    <span className={`text-xs font-semibold ${active ? 'text-white' : ms.written === ms.count ? 'text-fairway-600' : 'text-slate-400'}`}>{ms.written ? `${ms.written}/${ms.count}` : '미작성'}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </nav>
+    );
+  }
+  function YearView({ year, yearDocs, onOpen, thisKey }) {
+    return (
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+        <table className="w-full min-w-[820px] border-collapse text-sm">
+          <thead>
+            <tr>
+              <th className="px-2 py-2 text-left text-xs font-semibold text-slate-500">회의</th>
+              {SECTIONS.map((s) => <th key={s.id} className="px-1 py-2 text-center text-[11px] font-semibold text-slate-500 break-keep">{s.name}</th>)}
+              <th className="px-2 py-2 text-right text-xs font-semibold text-slate-500">작성</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => {
+              const k = monthKey(year, m), docs = yearDocs[k] || {}, ms = monthSummary(docs);
+              return (
+                <tr key={m} className="border-t border-slate-100">
+                  <td className="px-2 py-2"><button onClick={() => onOpen(k, 'all')} className={`font-semibold hover:underline ${k === thisKey ? 'text-fairway-600' : 'text-slate-700'}`}>{m}월</button>
+                    {docs.agenda?.meetingDate && <span className="ml-1.5 text-xs text-slate-400">{fmtDate(docs.agenda.meetingDate)}</span>}</td>
+                  {SECTIONS.map((s) => (
+                    <td key={s.id} className="px-1 py-2 text-center">
+                      <button onClick={() => onOpen(k, s.id)} title={`${m}월 ${s.name}`}
+                        className={`h-5 w-full max-w-[56px] rounded transition hover:ring-2 hover:ring-navy-200 ${isWritten(s, docs[s.id]) ? 'bg-fairway-500' : 'bg-slate-200'}`} />
+                    </td>
+                  ))}
+                  <td className="px-2 py-2 text-right text-xs text-slate-500">{ms.written}/{ms.count}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="mt-3 text-xs text-slate-400"><span className="mr-1 inline-block h-3 w-3 rounded-sm bg-fairway-500 align-middle" /> 작성 <span className="ml-3 mr-1 inline-block h-3 w-3 rounded-sm bg-slate-200 align-middle" /> 미작성 · 칸을 누르면 그 달의 그 섹션으로 이동합니다.</p>
+      </div>
+    );
+  }
+
+  /* ============================================================
+   * App
+   * ============================================================ */
+  function App({ user }) {
+    const today = new Date();
+    const thisKey = monthKey(today.getFullYear(), today.getMonth() + 1);
+    const [year, setYear] = useState(today.getFullYear());
+    const [month, setMonth] = useState(today.getMonth() + 1);
+    const key = monthKey(year, month);
+    const info = monthInfo(key);
+    const [unitId, setUnitId] = useState('all');
+    const [view, setView] = useState('month');
+    const [yearDocs, setYearDocs] = useState({});
+    const [doc, setDoc] = useState(null);
+    const [prevDoc, setPrevDoc] = useState(null);
+    const [draft, setDraft] = useState(null);     // agenda·review·perf 수정 중인 사본
+    const [history, setHistory] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [toast, setToast] = useState('');
+    const [printing, setPrinting] = useState(null); // null | 'all' | 'one'
+    const sec = secById(unitId);
+    const canEdit = (s) => !!s && (user.admin || s.teams.includes(user.team));
+
+    const printKeyRef = useRef(null);
+    useEffect(() => {
+      const onKey = (e) => {
+        if (!((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') || document.getElementById('pp-root')) return;
+        e.preventDefault();
+        if (printKeyRef.current) printKeyRef.current(); else setToast('인쇄는 [인쇄 · PDF · PPT] 버튼으로 해 주세요.');
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, []);
+
+    const busyRef = useRef(false);
+    busyRef.current = !!draft || importing;
+    const reloadYear = useCallback(async () => {
+      try { setYearDocs(await Storage.listYear(year)); } catch (e) { setToast(e.message); }
+    }, [year]);
+    useEffect(() => { reloadYear(); }, [reloadYear]);
+
+    const loadDoc = useCallback(async () => {
+      if (!sec) return { doc: null, prev: null };
+      const existing = await Storage.getDoc(key, sec.id);
+      return { doc: existing || makeDoc(key, sec), prev: await Storage.getLatestBefore(key, sec.id) };
+    }, [key, unitId]);
+    const refresh = useCallback(async () => {
+      try { const r = await loadDoc(); setDoc(r.doc); setPrevDoc(r.prev); } catch (e) { setToast(e.message); }
+    }, [loadDoc]);
+    useEffect(() => {
+      let alive = true;
+      setDraft(null); setDoc(null); setPrevDoc(null); setHistory(false);
+      loadDoc().then((r) => { if (alive) { setDoc(r.doc); setPrevDoc(r.prev); } }).catch((e) => { if (alive) setToast(e.message); });
+      return () => { alive = false; };
+    }, [loadDoc]);
+    useEffect(() => {
+      const onFocus = () => { if (!busyRef.current) { refresh(); reloadYear(); } };
+      window.addEventListener('focus', onFocus);
+      return () => window.removeEventListener('focus', onFocus);
+    }, [refresh, reloadYear]);
+    useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2800); return () => clearTimeout(t); }, [toast]);
+
+    const open = (k, id) => { const i = monthInfo(k); setYear(i.y); setMonth(i.m); if (id) setUnitId(id); setView('month'); };
+    const by = () => ({ name: user.name, team: user.team });
+    const now = () => new Date().toISOString();
+
+    /** 모든 저장은 여기를 거칩니다: 바뀐 칸을 이력에 남기고, 동시에 고친 경우 겹치지 않으면 최신 내용 위에 다시 적용합니다. */
+    async function commit(mutator, action, target) {
+      const base = doc;
+      const build = (b) => { const n = clone(b); mutator(n); return n; };
+      let next = build(base);
+      const changes = diffDocs(sec, base, next, info);
+      if (!changes.length) return true;
+      const stamp = (n) => { n.history = [{ id: uid(), at: now(), by: by(), action, target, changes }, ...(n.history || [])].slice(0, 300); return n; };
+      stamp(next);
+      try {
+        next._version = await Storage.saveDoc(key, sec.id, next);
+      } catch (e) {
+        if (!(e instanceof MeetingConflict)) { setToast(/permission/i.test(e.message) ? `${sec.name}은(는) 담당 부서(${sec.teams.join(', ')})만 작성할 수 있습니다.` : e.message); return false; }
+        try {
+          const fresh = await Storage.getDoc(key, sec.id);
+          const ff = flatten(sec, fresh, info);
+          if (!fresh || !changes.every((c) => (ff[c.key]?.v || '') === c.before)) throw e;
+          next = stamp(build(fresh));
+          next._version = await Storage.saveDoc(key, sec.id, next);
+        } catch (e2) {
+          setToast(e2 instanceof MeetingConflict ? '다른 분이 같은 부분을 먼저 고쳤습니다. 최신 내용을 다시 불러왔으니 확인 후 다시 수정해 주세요.' : e2.message);
+          setDraft(null);
+          await refresh();
+          return false;
+        }
+      }
+      setDoc(next);
+      reloadYear();
+      return true;
+    }
+
+    const nameOf = (s) => (s.title || '').trim() || (lines(s.content).find(filled) || '(제목 없음)').trim();
+    const slideActions = {
+      saveSlide: async (s, d) => {
+        const ok = await commit((n) => {
+          const x = n.slides.find((y) => y.id === s.id);
+          Object.assign(x, { title: d.title.trim(), content: d.content.replace(/\s+$/, ''), images: MeetingImages.clean(d.images), updatedBy: by(), updatedAt: now() });
+        }, 'edit', nameOf(d));
+        if (ok) setToast('저장되었습니다.');
+        return ok;
+      },
+      addSlide: async (d) => {
+        const ok = await commit((n) => { n.slides.push({ id: uid(), title: d.title.trim(), content: d.content.replace(/\s+$/, ''), images: MeetingImages.clean(d.images), updatedBy: by(), updatedAt: now() }); }, 'add', nameOf(d));
+        if (ok) setToast('페이지를 추가했습니다.');
+        return ok;
+      },
+      deleteSlide: (s) => commit((n) => { n.slides = n.slides.filter((y) => y.id !== s.id); }, 'delete', nameOf(s)),
+      moveSlide: (s, dir) => commit((n) => {
+        const i = n.slides.findIndex((y) => y.id === s.id), j = i + dir;
+        if (i < 0 || j < 0 || j >= n.slides.length) return;
+        [n.slides[i], n.slides[j]] = [n.slides[j], n.slides[i]];
+      }, 'move', nameOf(s)),
+      openImport: () => setImporting(true),
+    };
+    const onImported = async (slides, att, fileName) => {
+      const ok = await commit((n) => {
+        slides.forEach((s) => n.slides.push({ ...s, updatedBy: by(), updatedAt: now() }));
+        if (att) n.files = [...(n.files || []), { ...att, by: by(), at: now() }];
+      }, 'import', `${fileName} → ${slides.length}쪽`);
+      if (ok) setToast(`${slides.length}쪽을 가져왔습니다. 내용을 확인해 주세요.`);
+      else if (att) fileStore().remove([att.path]).catch(() => {});
+      return ok;
+    };
+    const onUpload = async (files) => {
+      setUploading(true);
+      const done = [];
+      try {
+        for (const f of files) done.push(await uploadFile(f, key, sec.id));
+        const ok = await commit((n) => { n.files = [...(n.files || []), ...done.map((x) => ({ ...x, by: by(), at: now() }))]; }, 'file', done.map((x) => x.name).join(', '));
+        if (ok) setToast('파일을 올렸습니다.'); else fileStore().remove(done.map((x) => x.path)).catch(() => {});
+      } catch (e) {
+        setToast(e.message);
+        if (done.length) fileStore().remove(done.map((x) => x.path)).catch(() => {});
+      }
+      setUploading(false);
+    };
+    const onDeleteFile = async (f) => {
+      const ok = await commit((n) => { n.files = (n.files || []).filter((x) => x.id !== f.id); }, 'file', `${f.name} 삭제`);
+      if (ok) { fileStore().remove([f.path]).catch(() => {}); setToast('파일을 삭제했습니다.'); }
+    };
+
+    /* agenda·review·perf: [수정] → 사본 편집 → [저장] */
+    const startEdit = () => {
+      const d = clone(doc);
+      if (sec.type === 'agenda' && !(d.chapters || []).length) Object.assign(d, defaultAgenda(info));
+      if (sec.type === 'review' && !(d.rows || []).length) d.rows = [{ id: uid(), dept: '', order: '', status: '', state: '진행', images: [] }];
+      setDraft(d);
+    };
+    const freshImages = (d) => [...(d.images || []), ...((d.rows || []).flatMap((r) => r.images || []))].filter((i) => i.fresh).map((i) => i.path);
+    const cancelEdit = () => { MeetingImages.discard(freshImages(draft)); setDraft(null); };
+    const saveEdit = async () => {
+      const d = draft;
+      const tidy = (x) => {
+        const o = clone(x);
+        if (o.images) o.images = MeetingImages.clean(o.images);
+        (o.rows || []).forEach((r) => { if (Array.isArray(r.images)) r.images = MeetingImages.clean(r.images); });
+        Object.values(o.tables || {}).forEach((t) => Object.values(t.values || {}).forEach((v) => VAL_FIELDS.forEach(([f]) => { if (f in v) v[f] = parseNum(v[f]); })));
+        return o;
+      };
+      const clean = tidy(d);
+      const fields = sec.type === 'agenda' ? ['meetingDate', 'title', 'org', 'chapters', 'tasks', 'images'] : sec.type === 'review' ? ['title', 'rows', 'images'] : ['layout', 'tables', 'images'];
+      const ok = await commit((n) => { fields.forEach((f) => { n[f] = clean[f]; }); n.updatedBy = by(); n.updatedAt = now(); }, 'edit', sec.name);
+      if (ok) { setDraft(null); setToast('저장되었습니다.'); }
+    };
+    const applyTemplate = () => setDraft((d) => ({ ...d, ...defaultAgenda(info) }));
+
+    const copyPrev = async () => {
+      if (!prevDoc) return;
+      const p = clone(prevDoc);
+      const ok = await commit((n) => {
+        if (sec.type === 'slides') n.slides = (p.slides || []).map((s) => ({ ...s, id: uid(), from: undefined, updatedBy: by(), updatedAt: now() }));
+        if (sec.type === 'agenda') { n.chapters = (p.chapters || []).map((c) => ({ ...c, id: uid() })); n.tasks = (p.tasks || []).map((c) => ({ ...c, id: uid() })); n.org = p.org; }
+        if (sec.type === 'review') n.rows = (p.rows || []).map((r) => ({ ...r, id: uid(), status: '', state: '진행', images: [] }));
+        if (sec.type === 'perf') n.layout = p.layout || clone(DEFAULT_LAYOUT);
+      }, 'copy', `${monthInfo(prevDoc.monthKey || key).label} 내용`);
+      if (ok) setToast(sec.type === 'perf' ? '지난달 표 구성(행)을 불러왔습니다. 숫자를 넣어 주세요.' : '지난달 내용을 불러왔습니다. 이번 달에 맞게 고쳐 주세요.');
+    };
+
+    const exportJson = async () => {
+      const blob = new Blob([JSON.stringify(await Storage.listAll(), null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = `전사경영회의_백업_${toKey(new Date())}.json`; a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    const docs = yearDocs[key] || {};
+    const ready = !!(sec && doc && doc.unitId === sec.id && doc.monthKey === key);
+    const editable = ready && canEdit(sec);
+    const written = ready && isWritten(sec, doc);
+    const canPrint = view === 'month' && (unitId === 'all' || ready) && !draft;
+    printKeyRef.current = canPrint ? () => setPrinting(unitId === 'all' ? 'all' : 'one') : null;
+    const meetingTitle = filled(docs.agenda?.title) ? docs.agenda.title.trim() : `${info.y}년 ${info.m}월 경영회의`;
+    const last = doc?.history?.[0];
+    const prevUsable = prevDoc && isWritten(sec, prevDoc);
+    const lockMsg = sec ? `${sec.name}은(는) ${sec.teams.join(', ')} 담당자만 작성할 수 있습니다. (보기만 가능)` : '';
+
+    return (
+      <div className="min-h-screen">
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+          <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+            <a href="./index.html" className="flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="AX Portal로 돌아가기">
+              <Icon name="ArrowLeft" className="h-4 w-4" />
+              <img src="./assets/daekyo-ds-logo.png" alt="대교디앤에스" className="h-8 w-auto" />
+            </a>
+            <span className="h-5 w-px bg-slate-200" />
+            <h1 className="truncate text-sm font-bold text-navy-800 sm:text-base">{REPORT_TITLE}</h1>
+            <div className="ml-auto flex items-center gap-2">
+              <a href="./account.html" title="내 정보 · 비밀번호 변경" className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-2.5 hover:bg-slate-100">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-xs font-semibold text-white">{user.name.slice(-2)}</span>
+                <span className="text-left leading-tight">
+                  <span className="block text-sm font-semibold text-slate-800">{user.name}</span>
+                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}{user.admin ? ' · 관리자' : ''}</span>
+                </span>
+              </a>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:px-8">
+          <aside className="lg:sticky lg:top-24 lg:h-fit lg:w-60 lg:shrink-0">
+            <PeriodNav year={year} month={month} yearDocs={yearDocs} thisKey={thisKey}
+              onYear={(y) => setYear(y)} onMonth={(m) => { setMonth(m); setView('month'); }} />
+            <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
+              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 각 칸은 담당 부서만 작성할 수 있습니다 (<Icon name="PencilLine" className="inline h-3 w-3" /> 표시 = 내가 작성 가능).
+              <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
+                <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
+              </button>
+            </div>
+          </aside>
+
+          <main className="min-w-0 flex-1">
+            <div className="mb-3 inline-flex rounded-xl bg-slate-100 p-1">
+              {[['month', '월별 회의 자료', 'Presentation'], ['year', '연간 현황', 'LayoutGrid']].map(([id, label, ic]) => (
+                <button key={id} onClick={() => setView(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${view === id ? 'bg-white text-navy-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                  <Icon name={ic} className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
+
+            {view === 'year' && <YearView year={year} yearDocs={yearDocs} onOpen={open} thisKey={thisKey} />}
+
+            {view === 'month' && <SectionTabs unitId={unitId} setUnitId={(id) => { if (draft) { setToast('수정 중인 내용을 먼저 저장하거나 취소해 주세요.'); return; } setUnitId(id); }} docs={docs} canEdit={canEdit} />}
+
+            {view === 'month' && unitId === 'all' && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-fairway-600">{REPORT_TITLE} · {docs.agenda?.org || ORG}</p>
+                    <h2 className="mt-1 text-2xl font-bold text-slate-900">{meetingTitle}</h2>
+                    <p className="mt-1 text-sm text-slate-500">{docs.agenda?.meetingDate ? `회의일 ${fmtDate(docs.agenda.meetingDate)} · ` : ''}작성 {monthSummary(docs).written}/{SECTIONS.length}칸</p>
+                  </div>
+                  <Btn onClick={() => setPrinting('all')}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT (전체)</Btn>
+                </div>
+                <div className="space-y-8">
+                  {SECTIONS.map((s) => (
+                    <section key={s.id}>
+                      <div className="mb-2 flex items-center justify-between gap-2 border-l-4 border-navy-600 pl-2">
+                        <h3 className="text-base font-bold text-navy-800">{s.parent ? <span className="mr-1 text-xs font-semibold text-slate-400">{s.parent}</span> : null}{s.name}</h3>
+                        <Btn className="!py-1" onClick={() => setUnitId(s.id)}><Icon name={canEdit(s) ? 'Pencil' : 'Eye'} className="h-3.5 w-3.5" /> {canEdit(s) ? '작성·수정' : '자세히'}</Btn>
+                      </div>
+                      <SectionView sec={s} d={docs[s.id]} info={info} compact />
+                      {docs[s.id]?.files?.length > 0 && <p className="mt-2 text-xs text-slate-500"><Icon name="Paperclip" className="inline h-3.5 w-3.5" /> 첨부 {docs[s.id].files.map((f) => f.name).join(', ')}</p>}
+                    </section>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {view === 'month' && ready && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-fairway-600">{meetingTitle}{sec.parent ? ` · ${sec.parent}` : ''}</p>
+                    <h2 className="mt-1 text-2xl font-bold text-slate-900">{sec.type === 'review' ? reviewTitle(doc, info) : sec.name}</h2>
+                    <p className="mt-1 text-sm text-slate-500">작성: {sec.teams.join(', ')}{sec.type === 'slides' ? ` · ${(doc.slides || []).length}쪽` : ''}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {editable && !draft && !written && prevUsable && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난달 불러오기 ({monthInfo(prevDoc.monthKey).label})</Btn>}
+                    {editable && !draft && sec.type !== 'slides' && <Btn variant="primary" onClick={startEdit}><Icon name="Pencil" className="h-4 w-4" /> {written ? '수정' : '작성하기'}</Btn>}
+                    {draft && sec.type === 'agenda' && <Btn onClick={applyTemplate}><Icon name="LayoutTemplate" className="h-4 w-4" /> 기본 양식 채우기</Btn>}
+                    {draft && <><Btn onClick={cancelEdit}>취소</Btn><Btn variant="primary" onClick={saveEdit}><Icon name="Save" className="h-4 w-4" /> 저장</Btn></>}
+                    {!draft && <Btn onClick={() => setHistory(true)}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history?.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>}
+                    {!draft && <Btn onClick={() => setPrinting('one')}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT</Btn>}
+                  </div>
+                </div>
+                {!editable && <p className="mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {lockMsg}</p>}
+                {last && !draft && <p className="mb-3 text-xs text-slate-400">최종 수정: {who(last.by)} · {fmtDT(last.at)} ({ACTION_LABEL[last.action] || last.action})</p>}
+
+                {draft
+                  ? (sec.type === 'agenda' ? <AgendaEditor draft={draft} setDraft={setDraft} />
+                    : sec.type === 'review' ? <ReviewEditor draft={draft} setDraft={setDraft} info={info} />
+                    : <PerfEditor draft={draft} setDraft={setDraft} info={info} />)
+                  : sec.type === 'slides'
+                    ? <SlidesSheet doc={doc} canEdit={editable} actions={slideActions} />
+                    : <SectionView sec={sec} d={doc} info={info} />}
+
+                {!draft && <FileList files={doc.files} canEdit={editable} busy={uploading} onUpload={onUpload} onDelete={onDeleteFile} setToast={setToast} />}
+              </div>
+            )}
+
+            {view === 'month' && unitId !== 'all' && !ready && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">불러오는 중...</div>}
+          </main>
+        </div>
+
+        {history && ready && <HistoryPanel sec={sec} doc={doc} onClose={() => setHistory(false)} />}
+        {importing && ready && <ImportDialog monthKey={key} unitId={sec.id} onClose={() => setImporting(false)} onDone={onImported} />}
+        {printing && (
+          <AXPrintPreview title={`${meetingTitle}${printing === 'one' ? ` · ${sec.name}` : ''}`} onClose={() => setPrinting(null)}
+            reports={printing === 'all' ? buildReports(SECTIONS, docs, info, key) : buildReports([sec], { ...docs, [sec.id]: doc }, info, key)} />
+        )}
+        {toast && (
+          <div className="fade-in fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-navy-800 px-4 py-3 text-sm font-medium text-white shadow-lg">
+            <Icon name="CheckCircle2" className="h-4 w-4 text-emerald-300" /> {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  (async () => {
+    const p = await AXAuth.requireLogin();   // 로그인 안 했으면 로그인 화면으로 이동
+    if (!p) return;
+    const user = { name: p.name || p.login_id, team: p.team || '', admin: p.role === 'admin' };
+    ReactDOM.createRoot(document.getElementById('root')).render(<App user={user} />);
+  })();
+  </script>
+</body>
+</html>
