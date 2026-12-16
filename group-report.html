@@ -35,6 +35,7 @@
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
   <script src="./assets/meeting-images.js"></script>
+  <script src="./assets/meeting-files.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -184,8 +185,8 @@
   }
 
   /* ---------------- 수정 이력 패널 ---------------- */
-  const ACTION_LABEL = { edit: '수정', add: '추가', delete: '삭제', move: '순서 변경', copy: '지난 보고 불러오기' };
-  const FIELD_LABEL = { title: '주요 추진업무', content: '세부 내용', images: '이미지' };
+  const ACTION_LABEL = { edit: '수정', add: '추가', delete: '삭제', move: '순서 변경', copy: '지난 보고 불러오기', file: '첨부 파일' };
+  const FIELD_LABEL = { title: '주요 추진업무', content: '세부 내용', images: '이미지', files: '첨부 파일' };
   const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
 
   function diffLines(before = '', after = '') {
@@ -720,6 +721,21 @@
       return true;
     }
 
+    /* 첨부 파일 (PPT·PDF·엑셀·이미지 등) — assets/meeting-files.js */
+    const fileEntry = (target, before, after) => ({ action: 'file', target, changes: [{ field: 'files', before: MeetingFiles.asText(before), after: MeetingFiles.asText(after) }] });
+    const addFiles = async (list) => {
+      const cur = doc.files || [];
+      const ok = await commit((n) => { n.files = [...(n.files || []), ...list]; }, fileEntry(`첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, cur, [...cur, ...list]));
+      if (ok) setToast('파일을 올렸습니다.');
+      return ok;
+    };
+    const deleteFile = async (f) => {
+      const cur = doc.files || [];
+      const ok = await commit((n) => { n.files = (n.files || []).filter((x) => x.id !== f.id); }, fileEntry(`첨부 파일 삭제: ${f.name}`, cur, cur.filter((x) => x.id !== f.id)));
+      if (ok) setToast('파일을 삭제했습니다.');
+      return ok;
+    };
+    const fileFolder = () => `group/${weekKey}/${unitId}`;
     const now = () => new Date().toISOString();
     const nameOf = (t, c) => (t || '').trim() || (subLines(c)[0] || '(제목 없음)');
     const actions = {
@@ -841,6 +857,7 @@
                 </div>
                 <p className="mb-3 text-xs text-slate-400">부문 칸의 연필 버튼을 누르면 그 부문을 작성·수정할 수 있습니다.</p>
                 <GroupSheet docs={docs} onOpenUnit={setUnitId} />
+                <MeetingFiles.Summary groups={UNITS.map((u) => ({ name: unitLabel(u), files: docs[u.id]?.files }))} />
               </div>
             )}
 
@@ -862,6 +879,7 @@
                 </div>
                 {sm.last && <p className="mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>}
                 <UnitSheet unit={unit} doc={doc} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+                <MeetingFiles.List files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
               </div>
             )}
 

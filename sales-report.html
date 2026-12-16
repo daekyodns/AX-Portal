@@ -35,6 +35,7 @@
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
   <script src="./assets/meeting-images.js"></script>
+  <script src="./assets/meeting-files.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -219,7 +220,7 @@
   }
 
   /* ---------------- 수정 이력 ---------------- */
-  const ACTION_LABEL = { edit: '수정', import: '엑셀 불러오기', copy: '지난주 불러오기', target: '목표 수정', settings: '안내 수정' };
+  const ACTION_LABEL = { edit: '수정', import: '엑셀 불러오기', file: '첨부 파일', copy: '지난주 불러오기', target: '목표 수정', settings: '안내 수정' };
   function diffLines(before = '', after = '') {
     const a = (before || '').split('\n'), b = (after || '').split('\n');
     const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
@@ -874,7 +875,16 @@
       if (kind === 'v') { const v = d.values?.[a]?.[b]; return isNum(v) ? String(v) : ''; }
       if (kind === 'n') return d.notes?.[a] || '';
       if (kind === 'images') return MeetingImages.asText(d.images);
+      if (kind === 'files') return MeetingFiles.asText(d.files);
       return d[kind] || '';
+    };
+    /* 첨부 파일 (PPT·PDF·엑셀·이미지 등) — assets/meeting-files.js */
+    const saveFiles = async (files, target, msg) => {
+      const next = await save(weekKey, club.id, doc, (n) => { n.files = files; },
+        { action: 'file', target, changes: [{ key: 'files', field: '첨부 파일', before: MeetingFiles.asText(doc.files), after: MeetingFiles.asText(files) }] }, fieldOf);
+      if (!next) return false;
+      setDoc(next); reload(); setToast(msg);
+      return true;
     };
     const COL_LABEL = { wk26: '주간 올해', wk25: '주간 전년', mo26: '월 누적 올해', mo25: '월 누적 전년', target: '당월 목표', ref: '참고 실적', yr26: '연간 누적 올해', yr25: '연간 누적 전년' };
     const startEdit = (from) => {
@@ -1058,6 +1068,7 @@
                 </div>
                 <CombinedView weekKey={weekKey} docs={docs} targets={tgt} settings={settings}
                   onOpenClub={setTab} onEditClosure={() => setClosureDraft(settings?.closure ?? DEFAULT_CLOSURE)} />
+                <MeetingFiles.Summary groups={CLUBS.map((c) => ({ name: c.name, files: docs[c.id]?.files }))} />
                 {closureDraft !== null && (
                   <div className="mt-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
                     <textarea rows={9} value={closureDraft} onChange={(e) => setClosureDraft(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-[12px]" />
@@ -1104,6 +1115,7 @@
                 {draft && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">노란 칸에 숫자를 넣으면 증감·달성율·총매출·가동률·객단가는 자동으로 계산됩니다. (금액 단위: 천원)</p>}
                 <ClubSheet club={club} doc={doc} info={info} draft={draft} setDraft={setDraft} />
                 <div className="mt-5"><ClubMemo doc={doc} info={info} draft={draft} setDraft={setDraft} /></div>
+                {!draft && <MeetingFiles.List files={doc.files} folder={`sales/${weekKey}/${club.id}`} by={by()} onAdd={(list) => saveFiles([...(doc.files || []), ...list], `첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, '파일을 올렸습니다.')} onDelete={(f) => saveFiles((doc.files || []).filter((x) => x.id !== f.id), `첨부 파일 삭제: ${f.name}`, '파일을 삭제했습니다.')} />}
               </div>
             )}
             {view === 'week' && club && !ready && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">불러오는 중...</div>}

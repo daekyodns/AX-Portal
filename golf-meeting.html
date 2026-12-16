@@ -35,6 +35,7 @@
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
   <script src="./assets/meeting-images.js"></script>
+  <script src="./assets/meeting-files.js"></script>
 
   <style>
     body { -webkit-font-smoothing: antialiased; }
@@ -250,8 +251,8 @@
   }
 
   /* ---------------- 수정 이력 ---------------- */
-  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', move: '순서 변경', rename: '구분 이름 변경', copy: '지난주 불러오기', import: '기존 파일 반영' };
-  const FIELD_LABEL = { path: '구분', content: '중점 추진 업무', note: '비고', images: '이미지' };
+  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', move: '순서 변경', rename: '구분 이름 변경', copy: '지난주 불러오기', import: '기존 파일 반영', file: '첨부 파일' };
+  const FIELD_LABEL = { path: '구분', content: '중점 추진 업무', note: '비고', images: '이미지', files: '첨부 파일' };
   const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
 
 
@@ -788,6 +789,22 @@
     const goYear = (y) => { setYear(y); setWeekKey(meetingDaysOfMonth(y, month)[0]); };
     const by = () => ({ name: user.name, org: user.org });
 
+    /* 첨부 파일 (PPT·PDF·엑셀·이미지 등) — assets/meeting-files.js */
+    const fileEntry = (target, before, after) => ({ action: 'file', target, changes: [{ field: 'files', before: MeetingFiles.asText(before), after: MeetingFiles.asText(after) }] });
+    const addFiles = async (list) => {
+      const cur = doc.files || [];
+      const ok = await commit((n) => { n.files = [...(n.files || []), ...list]; }, fileEntry(`첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, cur, [...cur, ...list]));
+      if (ok) setToast('파일을 올렸습니다.');
+      return ok;
+    };
+    const deleteFile = async (f) => {
+      const cur = doc.files || [];
+      const ok = await commit((n) => { n.files = (n.files || []).filter((x) => x.id !== f.id); }, fileEntry(`첨부 파일 삭제: ${f.name}`, cur, cur.filter((x) => x.id !== f.id)));
+      if (ok) setToast('파일을 삭제했습니다.');
+      return ok;
+    };
+    const fileFolder = () => `golf/${weekKey}/${unitId}`;
+
     /** 모든 변경은 여기를 거쳐 저장되고, 이력이 함께 기록됩니다. */
     async function commit(mutator, entry) {
       const build = (base) => {
@@ -961,6 +978,7 @@
                   <Btn onClick={() => setPrinting('all')}><Icon name="Printer" className="h-4 w-4" /> 전체 인쇄</Btn>
                 </div>
                 <AllView weekKey={weekKey} map={map} onOpenUnit={setUnitId} />
+                <MeetingFiles.Summary groups={UNITS.map((u) => ({ name: u.name, files: map[u.id]?.files }))} />
               </>
             )}
 
@@ -983,6 +1001,7 @@
                 </div>
                 {sm.last && <p className="no-print mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>}
                 <Sheet doc={doc} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+                <MeetingFiles.List files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
               </div>
             )}
 

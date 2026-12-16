@@ -104,7 +104,7 @@
   const Storage = MeetingStore('monthly');
   const FILE_BUCKET = 'meeting-files';
   const FILE_MAX = 50 * 1024 * 1024;
-  const FILE_TYPES = /\.(pptx?|pdf|xlsx?|docx?|hwpx?)$/i;
+  const FILE_TYPES = /\.(pptx?|pdf|xlsx?|xlsm|csv|docx?|hwpx?|txt|png|jpe?g|gif|webp|bmp|zip)$/i;
 
   /* ---------------- 유틸 ---------------- */
   function Icon({ name, ...props }) {
@@ -397,7 +397,7 @@
    * ============================================================ */
   const fileStore = () => AXAuth.client.storage.from(FILE_BUCKET);
   async function uploadFile(file, key, unitId) {
-    if (!FILE_TYPES.test(file.name)) throw new Error(`'${file.name}' — PPT·PDF·엑셀·워드·한글 파일만 올릴 수 있습니다.`);
+    if (!FILE_TYPES.test(file.name)) throw new Error(`'${file.name}' — PPT·PDF·엑셀·워드·한글·이미지·ZIP 파일만 올릴 수 있습니다.`);
     if (file.size > FILE_MAX) throw new Error(`'${file.name}' — 50MB 이하 파일만 올릴 수 있습니다.`);
     const ext = file.name.split('.').pop().toLowerCase();
     const id = (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}-${uid()}`;
@@ -421,7 +421,7 @@
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Icon name="Paperclip" className="h-4 w-4" /> 첨부 파일 (PPT 원본 등) {files?.length ? <span className="text-xs text-slate-400">{files.length}개</span> : null}</span>
           {canEdit && (
             <>
-              <input ref={inputRef} type="file" multiple accept=".ppt,.pptx,.pdf,.xls,.xlsx,.doc,.docx,.hwp,.hwpx" className="hidden"
+              <input ref={inputRef} type="file" multiple accept=".ppt,.pptx,.pdf,.xls,.xlsx,.xlsm,.csv,.doc,.docx,.hwp,.hwpx,.txt,.png,.jpg,.jpeg,.gif,.webp,.bmp,.zip" className="hidden"
                 onChange={(e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) onUpload(fs); }} />
               <Btn className="!py-1.5" disabled={busy} onClick={() => inputRef.current.click()}><Icon name={busy ? 'Loader2' : 'Upload'} className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} /> {busy ? '올리는 중...' : '파일 올리기'}</Btn>
             </>
