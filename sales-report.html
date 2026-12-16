@@ -288,7 +288,7 @@
           <span className="text-[11px] text-slate-500">[단위:천원]</span>
         </div>
         <table className="w-full border-collapse text-[12px]">
-          <colgroup><col className="w-[9%]" />{Array.from({ length: 12 }, (_, i) => <col key={i} />)}</colgroup>
+          <colgroup><col className="w-[11%]" />{Array.from({ length: 12 }, (_, i) => <col key={i} />)}</colgroup>
           <tbody>
             <tr>
               <td rowSpan={2} className="border border-slate-300 bg-navy-700 px-1.5 py-1 text-center text-[13px] font-bold text-white">{name}</td>
@@ -302,7 +302,7 @@
             </tr>
             {rows.map((r) => (
               <tr key={r.id} className={r.strong ? 'bg-amber-50/70 font-bold' : ''}>
-                <td className={`${th} ${r.strong ? 'bg-amber-100/70' : 'bg-white'} text-left`}>{r.label}</td>
+                <td className={`${th} ${r.strong ? 'bg-amber-100/70' : 'bg-white'} whitespace-nowrap text-left`}>{r.label}</td>
                 <td className={td}>{int(r.C)}</td><td className={td}>{int(r.D)}</td><td className={td}>{pct(r.E)}</td>
                 <td className={td}>{int(r.F)}</td><td className={`${td} ${neg(r.G)}`}>{int(r.G)}</td><td className={`${td} ${neg(r.H)}`}>{pct(r.H)}</td>
                 <td className={td}>{int(r.I)}</td><td className={td}>{int(r.J)}</td><td className={td}>{pct(r.K)}</td>
