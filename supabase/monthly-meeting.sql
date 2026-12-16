@@ -1,6 +1,6 @@
 -- 전사경영회의 추가 (monthly-meeting.html)
 -- 1) 기존 회의 저장소(meeting_docs)를 같이 쓰고, 회의 종류(kind)에 'monthly' 를 허용한다.
---    한 줄 = (회의 월 'YYYY-MM-01', 섹션) — agenda·review·perf·valley·lake·mkt·fm·pm·dev·fnb·ceo·notice
+--    한 줄 = (회의 월 'YYYY-MM-01', 섹션) — agenda·review·perf·valley·lake·mkt·fm·pm·dev·fnb·notice
 -- 2) 섹션마다 작성할 수 있는 소속을 서버에서도 검사한다 (화면을 고쳐도 다른 부서는 저장 불가). 관리자는 모두 가능.
 --    ※ 화면(monthly-meeting.html)의 SECTIONS.teams 와 같게 유지할 것
 -- 3) 첨부 파일(PPT 원본 등) 저장소 'meeting-files' — 비공개, 로그인한 직원만 보고 받을 수 있음, 한 파일 50MB 이하
@@ -18,7 +18,6 @@ returns text[] language sql immutable as $$
     when 'review' then array['전략팀']
     when 'perf'   then array['전략팀']
     when 'mkt'    then array['전략팀']
-    when 'ceo'    then array['전략팀']
     when 'notice' then array['전략팀']
     when 'valley' then array['마이다스밸리 청평 G.C']
     when 'lake'   then array['마이다스레이크 이천 G&R']
