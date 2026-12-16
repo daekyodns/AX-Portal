@@ -753,8 +753,8 @@
   function combinedPrint(weekKey, docs, targets, settings) {
     const { info, blocks, total, missing } = combinedData(weekKey, docs, targets);
     return sectionsReport({
-      key: 'combined', name: `골프장 ${info.label} 실적 및 누적 실적`,
-      head: printHead(`골프장 ${info.label} 실적 및 누적 실적`, `${REPORT_TITLE} · 통합본`, info.period),
+      key: 'combined', name: `${info.label} 실적 및 누적 실적`,
+      head: printHead(`${info.label} 실적 및 누적 실적`, `${REPORT_TITLE} · 통합본`, info.period),
       sections: [
         <Dashboard rows={total} info={info} wide />,
         <CombinedTable name="골프장 합계" rows={total} info={info} missing={missing.length ? `${missing.map((c) => c.name).join(', ')} 리포트 미작성` : ''} />,
@@ -1051,7 +1051,7 @@
                 <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
                   <div>
                     <p className="text-xs font-semibold text-fairway-600">{REPORT_TITLE} · ① 통합본</p>
-                    <h2 className="mt-1 text-2xl font-bold text-slate-900">골프장 {info.label} 실적 및 누적 실적</h2>
+                    <h2 className="mt-1 text-2xl font-bold text-slate-900">{info.label} 실적 및 누적 실적</h2>
                     <p className="mt-1 text-sm text-slate-500">{info.period} · 청평·이천 리포트에서 자동 계산</p>
                   </div>
                   <Btn onClick={() => setPrinting(true)}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT</Btn>
