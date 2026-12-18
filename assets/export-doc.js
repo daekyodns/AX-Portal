@@ -10,16 +10,17 @@
  *   AXExport.pptx(pageEls, title)
  */
 (function () {
+  // [주소, 내용 지문(SRI)] — 파일 내용이 지문과 다르면 브라우저가 실행하지 않습니다. 버전을 바꾸면 지문도 바꿔야 합니다.
   const LIBS = {
     // html2canvas-pro: 원본 html2canvas 보다 글자 위치(기준선)가 정확합니다 (전역 이름은 같은 html2canvas)
-    html2canvas: 'https://cdn.jsdelivr.net/npm/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js',
-    jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
-    pptx: 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
+    html2canvas: ['https://cdn.jsdelivr.net/npm/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js', 'sha384-QbVSYhU9faw2C7l92rI0Dmke8Yod6KaOixC1kkbO/dGnMDKtbWhwcxSSOkmHXWom'],
+    jspdf: ['https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk'],
+    pptx: ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ'],
   };
   const loaded = {};
   const load = (name) => (loaded[name] ||= new Promise((ok, fail) => {
     const s = document.createElement('script');
-    s.src = LIBS[name]; s.onload = ok;
+    [s.src, s.integrity] = LIBS[name]; s.crossOrigin = 'anonymous'; s.onload = ok;
     s.onerror = () => { delete loaded[name]; fail(new Error('내려받기 도구를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')); };
     document.head.append(s);
   }));

@@ -51,21 +51,10 @@
   const asText = (files) => (files || []).map((f) => f.name).join('\n');
 
   /* ---------- 화면 미리보기: 올린 파일을 페이지 안에 그대로 보여 줍니다 ----------
-   *  PDF(pdf.js) · PPTX(pptx-preview) · 엑셀/CSV(SheetJS) · 워드 DOCX(docx-preview) · 이미지 · 텍스트
-   *  도구는 처음 필요할 때 한 번만 불러옵니다. HWP·ZIP·옛 PPT/DOC 형식은 내려받아 열어야 합니다. */
-  const CDN = 'https://cdn.jsdelivr.net/npm/';
-  const PDFJS = CDN + 'pdfjs-dist@3.11.174/';
-  const scripts = {};
-  function loadScript(src, patch) {
-    if (!scripts[src]) {
-      scripts[src] = (async () => {
-        let url = src;
-        if (patch) { const r = await fetch(src); if (!r.ok) throw new Error(); url = URL.createObjectURL(new Blob([patch(await r.text())], { type: 'text/javascript' })); }
-        await new Promise((ok, no) => { const el = document.createElement('script'); el.src = url; el.onload = ok; el.onerror = no; document.head.append(el); });
-      })().catch(() => { delete scripts[src]; throw new Error('미리보기 도구를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); });
-    }
-    return scripts[src];
-  }
+   *  이미지·텍스트는 여기서, PDF·PPTX·엑셀/CSV·워드는 격리된 칸(assets/file-viewer.html)에서 보여 줍니다.
+   *  격리된 칸(sandbox iframe)은 로그인 정보나 이 화면에 접근할 수 없어서, 파일에 든 악성 코드가 권한을 훔칠 수 없습니다.
+   *    ※ sandbox 에 allow-same-origin 을 절대 넣지 마세요. 격리가 풀립니다.
+   *  HWP·ZIP·옛 PPT/DOC 형식은 내려받아 열어야 합니다. */
   const previewKind = (name) => {
     const n = (name || '').toLowerCase();
     if (/\.(png|jpe?g|gif|webp|bmp)$/.test(n)) return 'img';
@@ -87,9 +76,38 @@
     return r.arrayBuffer();
   }
   const decodeText = (buf) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('euc-kr').decode(buf); } };
-  const note = (el, text) => { const p = document.createElement('p'); p.className = 'mf-pv-note'; p.textContent = text; el.append(p); };
-  const MAX_PDF_PAGES = 60;
-  const MAX_ROWS = 1000;
+  // 문서를 격리된 칸에 넘겨 그리게 함. 주고받는 것: ready → { kind, name, buf } → height… → done | error
+  function renderIsolated(kind, f, el, alive) {
+    return new Promise((ok, no) => {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.referrerPolicy = 'no-referrer';
+      frame.title = `${f.name} 미리보기`;
+      frame.className = 'mf-pv-frame';
+      const data = bytes(f);
+      data.catch(() => {});
+      let timer = null;
+      const stop = () => { clearTimeout(timer); window.removeEventListener('message', onMessage); };
+      const fail = (m) => { stop(); frame.remove(); no(new Error(m)); };
+      async function onMessage(e) {
+        if (!frame.isConnected || !alive()) { stop(); return; }
+        if (e.source !== frame.contentWindow || !e.data) return;
+        const { type, height } = e.data;
+        if (type === 'ready') {
+          clearTimeout(timer);
+          try { const buf = await data; if (frame.contentWindow) frame.contentWindow.postMessage({ kind, name: f.name, buf }, '*', [buf]); }
+          catch (err) { fail(err.message); }
+        } else if (type === 'height' && Number.isFinite(height)) {
+          frame.style.height = `${Math.max(60, Math.min(height, Math.round(window.innerHeight * 0.8)))}px`;
+        } else if (type === 'done') ok();
+        else if (type === 'error') fail('미리보기를 만들지 못했습니다. 내려받아 확인해 주세요.');
+      }
+      timer = setTimeout(() => fail('미리보기를 불러오지 못했습니다. 내려받아 확인해 주세요.'), 30000);
+      window.addEventListener('message', onMessage);
+      frame.src = './assets/file-viewer.html';
+      el.append(frame);
+    });
+  }
 
   const RENDER = {
     async img(f, el) {
@@ -98,58 +116,10 @@
       await new Promise(async (ok, no) => { img.onload = ok; img.onerror = () => no(new Error('이미지를 불러오지 못했습니다.')); img.src = await signed(f).catch(no); });
       el.append(img);
     },
-    async pdf(f, el, alive) {
-      const [buf] = await Promise.all([bytes(f), loadScript(PDFJS + 'build/pdf.min.js')]);
-      const lib = window.pdfjsLib;
-      lib.GlobalWorkerOptions.workerSrc = PDFJS + 'build/pdf.worker.min.js';
-      const doc = await lib.getDocument({ data: buf, cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS + 'standard_fonts/' }).promise;
-      const n = Math.min(doc.numPages, MAX_PDF_PAGES);
-      const w = Math.max(320, el.clientWidth - 20);
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      for (let i = 1; i <= n && alive(); i++) {
-        const page = await doc.getPage(i);
-        const vp = page.getViewport({ scale: w / page.getViewport({ scale: 1 }).width });
-        const cv = document.createElement('canvas');
-        cv.className = 'mf-pv-page';
-        cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
-        cv.style.width = vp.width + 'px';
-        el.append(cv);
-        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
-      }
-      if (doc.numPages > n) note(el, `앞 ${n}쪽만 보여 줍니다. (전체 ${doc.numPages}쪽 — 내려받아 확인해 주세요)`);
-    },
-    async ppt(f, el) {
-      const [buf] = await Promise.all([bytes(f),
-        loadScript(CDN + 'pptx-preview@1.0.7/dist/pptx-preview.umd.js', (t) => t.split('"图表标题"').join('""'))]);
-      const w = Math.max(320, el.clientWidth - 20);  // 세로 스크롤 막대 자리
-      await window.pptxPreview.init(el, { width: w, mode: 'list' }).preview(buf);
-    },
-    async doc(f, el) {
-      const [buf] = await Promise.all([bytes(f), loadScript(CDN + 'jszip@3.10.1/dist/jszip.min.js').then(() => loadScript(CDN + 'docx-preview@0.4.1/dist/docx-preview.min.js'))]);
-      await window.docx.renderAsync(buf, el, null, { inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true, experimental: true });
-    },
-    async xls(f, el) {
-      const [buf] = await Promise.all([bytes(f), loadScript(CDN + 'xlsx@0.18.5/dist/xlsx.full.min.js')]);
-      const X = window.XLSX;
-      const wb = /\.csv$/i.test(f.name) ? X.read(decodeText(buf), { type: 'string' }) : X.read(buf, { type: 'array', cellDates: true });
-      const tabs = document.createElement('div'); tabs.className = 'mf-pv-tabs';
-      const body = document.createElement('div'); body.className = 'mf-pv-sheet';
-      const show = (name, btn) => {
-        const ws = wb.Sheets[name];
-        let cut = false;
-        if (ws['!ref']) { const r = X.utils.decode_range(ws['!ref']); if (r.e.r - r.s.r >= MAX_ROWS) { r.e.r = r.s.r + MAX_ROWS - 1; ws['!ref'] = X.utils.encode_range(r); cut = true; } }
-        body.innerHTML = ws['!ref'] ? X.utils.sheet_to_html(ws, { header: '', footer: '' }) : '<p class="mf-pv-note">빈 시트입니다.</p>';
-        if (cut) note(body, `앞 ${MAX_ROWS}줄만 보여 줍니다. 전체는 내려받아 확인해 주세요.`);
-        [...tabs.children].forEach((b) => b.classList.toggle('on', b === btn));
-      };
-      wb.SheetNames.forEach((name, i) => {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
-        b.onclick = () => show(name, b); tabs.append(b);
-        if (i === 0) setTimeout(() => show(name, b));
-      });
-      if (wb.SheetNames.length > 1) el.append(tabs);
-      el.append(body);
-    },
+    pdf: (f, el, alive) => renderIsolated('pdf', f, el, alive),
+    ppt: (f, el, alive) => renderIsolated('ppt', f, el, alive),
+    doc: (f, el, alive) => renderIsolated('doc', f, el, alive),
+    xls: (f, el, alive) => renderIsolated('xls', f, el, alive),
     async txt(f, el) {
       const pre = document.createElement('pre'); pre.className = 'mf-pv-txt';
       const t = decodeText(await bytes(f));
@@ -278,13 +248,7 @@
   .mf-pv-body { max-height: 80vh; overflow: auto; }
   .mf-pv-img .mf-pv-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   .mf-pv-img { max-height: none; }
-  .mf-pv-page { display: block; margin: 0 auto 8px; background: #fff; box-shadow: 0 1px 3px rgba(15,23,42,.15); }
-  .mf-pv-ppt > div > div { margin-bottom: 8px !important; box-shadow: 0 1px 3px rgba(15,23,42,.15); }
-  .mf-pv-sheet table { border-collapse: collapse; background: #fff; font-size: 12px; }
-  .mf-pv-sheet td, .mf-pv-sheet th { border: 1px solid #e2e8f0; padding: 3px 6px; white-space: nowrap; }
-  .mf-pv-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-  .mf-pv-tabs button { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid #e2e8f0; background: #fff; font-size: 12px; color: #475569; cursor: pointer; }
-  .mf-pv-tabs button.on { background: #16304f; border-color: #16304f; color: #fff; }
+  .mf-pv-frame { display: block; width: 100%; height: 60px; border: 0; background: transparent; }
   .mf-pv-txt { margin: 0; white-space: pre-wrap; font-size: 12px; background: #fff; padding: 10px; border-radius: 6px; }
   .mf-pv-note { margin: 4px 2px; font-size: 12px; color: #94a3b8; }
   .mf-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 4px; font-size: 13px; }

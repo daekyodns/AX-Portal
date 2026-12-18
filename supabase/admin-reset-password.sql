@@ -12,8 +12,9 @@ returns void language plpgsql security definer set search_path = public, extensi
 begin
   if not public.is_admin() then raise exception 'admin only'; end if;
   if target = auth.uid() then raise exception 'use account page for your own password'; end if;
-  if new_password is null or length(new_password) < 6 then raise exception 'Password should be at least 6 characters'; end if;
+  if new_password is null or length(new_password) < 8 then raise exception 'Password should be at least 8 characters'; end if;
   if not exists (select 1 from public.profiles where id = target) then raise exception 'member not found'; end if;
+  if exists (select 1 from public.profiles where id = target and login_id = lower(new_password)) then raise exception 'same as login id'; end if;
 
   update auth.users
      set encrypted_password = crypt(new_password, gen_salt('bf')), updated_at = now()

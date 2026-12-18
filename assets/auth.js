@@ -1,6 +1,6 @@
 /*
  * AX Portal 로그인 공통 코드 (Supabase)
- * - 모든 페이지에서 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script> 다음에 불러옵니다.
+ * - 모든 페이지에서 supabase-js <script> 다음에 불러옵니다.
  * - 아래 키는 "공개용(publishable)" 키라서 웹페이지에 넣어도 됩니다.
  *   누가 무엇을 볼 수 있는지는 Supabase 쪽 접근 권한(RLS)이 막아 줍니다. (supabase/schema.sql 참고)
  */
@@ -29,7 +29,8 @@
     const m = String((error && (error.message || error.msg)) || error || '');
     if (/Invalid login credentials/i.test(m)) return '아이디 또는 비밀번호가 맞지 않습니다.';
     if (/already registered|already exists|duplicate key/i.test(m)) return '이미 사용 중인 아이디입니다.';
-    if (/Password should be at least/i.test(m)) return '비밀번호는 6자 이상이어야 합니다.';
+    if (/Password should be at least/i.test(m)) return '비밀번호는 8자 이상이어야 합니다.';
+    if (/same as login id/i.test(m)) return '아이디와 같은 비밀번호는 쓸 수 없습니다.';
     if (/should be different/i.test(m)) return '지금 쓰는 비밀번호와 다른 비밀번호를 입력해 주세요.';
     if (/Database error saving new user|signup disabled/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
     if (/Signups not allowed/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
@@ -79,11 +80,20 @@
     return getProfile();
   }
 
+  // 비밀번호 규칙 (문제가 없으면 null). 서버 규칙은 supabase/password-policy.sql
+  function passwordProblem(password, id) {
+    const pw = String(password || '');
+    if (pw.length < 8) return '비밀번호는 8자 이상이어야 합니다.';
+    if (normalizeId(pw) === normalizeId(id)) return '아이디와 같은 비밀번호는 쓸 수 없습니다.';
+    return null;
+  }
+
   function validateNew({ id, name, team, password, password2 }) {
     if (!ID_RULE.test(normalizeId(id))) return '아이디는 영문 소문자·숫자·( . _ - ) 3~30자로 입력해 주세요.';
     if (!String(name || '').trim()) return '이름을 입력해 주세요.';
     if (!team) return '소속을 골라 주세요.';
-    if (String(password || '').length < 6) return '비밀번호는 6자 이상이어야 합니다.';
+    const weak = passwordProblem(password, id);
+    if (weak) return weak;
     if (password2 !== undefined && password !== password2) return '비밀번호 확인이 일치하지 않습니다.';
     return null;
   }
@@ -112,6 +122,8 @@
   async function changePassword(current, next) {
     const session = await getSession();
     if (!session) throw new Error('로그인이 필요합니다.');
+    const weak = passwordProblem(next, session.user.email.split('@')[0]);
+    if (weak) throw new Error(weak);
     const { error: checkErr } = await client.auth.signInWithPassword({ email: session.user.email, password: current });
     if (checkErr) throw new Error('현재 비밀번호가 맞지 않습니다.');
     const { error } = await client.auth.updateUser({ password: next });
@@ -121,7 +133,7 @@
 
   // 관리자: 회원 비밀번호를 임시 비밀번호로 초기화 (그 회원은 다른 기기에서 로그아웃되고, 다음 로그인 때 새 비밀번호로 바꿔야 함)
   async function adminResetPassword(targetId, tempPassword) {
-    if (String(tempPassword || '').length < 6) throw new Error('임시 비밀번호는 6자 이상이어야 합니다.');
+    if (String(tempPassword || '').length < 8) throw new Error('임시 비밀번호는 8자 이상이어야 합니다.');
     const { error } = await callRpc('admin_reset_password', { target: targetId, new_password: tempPassword });
     if (error) throw new Error(explain(error));
   }
@@ -182,6 +194,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, adminSetRole, adminSetTeam, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
+    signIn, passwordProblem, validateNew, adminCreateUser, changePassword, adminResetPassword, adminSetRole, adminSetTeam, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();

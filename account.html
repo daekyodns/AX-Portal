@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>내 정보 · 대교디앤에스 AX Portal</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" crossorigin="anonymous" integrity="sha384-ei/b2Mz3F5J8nqTvpKS89CkzDCuD7Cc+/F+OsaPUKItzHgLNKnGq3rjtYq/B7RnO" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <link rel="stylesheet" href="./assets/auth.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script crossorigin="anonymous" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
   <script src="./assets/auth.js"></script>
 </head>
 <body>
@@ -72,7 +72,7 @@
           <div class="field">
             <label for="pw-new">새 비밀번호</label>
             <input class="input" id="pw-new" type="password" autocomplete="new-password" />
-            <div class="hint">6자 이상</div>
+            <div class="hint">8자 이상 · 아이디와 같은 비밀번호는 쓸 수 없습니다.</div>
           </div>
           <div class="field">
             <label for="pw-new2">새 비밀번호 확인</label>
@@ -130,7 +130,8 @@
       const cur = $('#pw-current').value, n1 = $('#pw-new').value, n2 = $('#pw-new2').value;
       const box = $('#pw-alert');
       if (!cur) return show(box, '현재 비밀번호를 입력해 주세요.');
-      if (n1.length < 6) return show(box, '새 비밀번호는 6자 이상이어야 합니다.');
+      const weak = AXAuth.passwordProblem(n1, me.login_id);
+      if (weak) return show(box, weak);
       if (n1 !== n2) return show(box, '새 비밀번호 확인이 일치하지 않습니다.');
       if (n1 === cur) return show(box, '지금 쓰는 비밀번호와 다른 비밀번호를 입력해 주세요.');
       $('#pw-submit').disabled = true; $('#pw-submit').textContent = '변경 중...';
