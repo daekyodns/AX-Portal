@@ -63,7 +63,9 @@
    *    - 팀마다 한 장(슬라이드)씩 작성합니다. 제목 = 팀명
    *    - sections: 표의 [구분] → tasks: [추진업무]
    *    - 매주 새 주차를 열면 이 구조로 빈 표가 만들어지며,
-   *      화면에서도 누구나 구분/추진업무 행을 추가·삭제할 수 있습니다.
+   *      담당 팀과 관리자가 화면에서도 구분/추진업무 행을 추가·삭제할 수 있습니다.
+   *    - 작성 권한: 소속(auth.js TEAMS)이 팀 이름과 같은 직원과 관리자만 작성·수정합니다.
+   *      ※ 서버(supabase/meeting-permissions.sql)에도 같은 규칙이 있으니 팀을 바꾸면 함께 고쳐야 합니다.
    *    - 팀 추가: 이 배열에 객체 하나만 추가하면 됩니다. (id 는 영문, 중복 불가)
    *    ※ 전략팀 외 팀의 구분/추진업무는 '부서별 인원 및 업무현황(2026.11)' 기준 초안입니다.
    * ============================================================ */
@@ -911,6 +913,7 @@
     };
 
     const team = teamById(teamId);
+    const editable = !!team && (user.admin || team.name === user.team);
     const sm = teamSummary(doc);
     const info = weekInfo(weekKey);
     const teamsMap = yearDocs[weekKey] || {};
@@ -932,7 +935,7 @@
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-xs font-semibold text-white">{user.name.slice(-2)}</span>
                 <span className="text-left leading-tight">
                   <span className="block text-sm font-semibold text-slate-800">{user.name}</span>
-                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}</span>
+                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}{user.admin ? ' · 관리자' : ''}</span>
                 </span>
               </a>
             </div>
@@ -944,7 +947,7 @@
             <PeriodNav year={year} month={month} weekKey={weekKey} yearDocs={yearDocs} todayKey={todayKey}
               onYear={goYear} onMonth={goMonth} onWeek={(k) => { setWeekKey(k); setView('week'); }} />
             <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
-              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 다른 창에 다녀오면 최신 내용으로 바뀝니다.
+              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 다른 창에 다녀오면 최신 내용으로 바뀝니다. 각 칸은 담당 부서와 관리자만 작성할 수 있습니다.
               <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
                 <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
               </button>
@@ -986,7 +989,7 @@
                     </p>
                   </div>
                   <div className="no-print flex flex-wrap gap-2">
-                    {sm.filled === 0 && prevDoc && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 내용 불러오기</Btn>}
+                    {editable && sm.filled === 0 && prevDoc && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 내용 불러오기</Btn>}
                     <Btn onClick={() => setHistory({ taskId: null })}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>
                     <Btn onClick={() => setPrinting('one')}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
                   </div>
@@ -994,8 +997,9 @@
                 {sm.last && (
                   <p className="no-print mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>
                 )}
-                <WeekSheet doc={doc} editingId={editingId} setEditingId={setEditingId} actions={actions} />
-                <MeetingFiles.List files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
+                {!editable && <p className="no-print mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {team.name} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)</p>}
+                <WeekSheet doc={doc} readOnly={!editable} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+                <MeetingFiles.List canEdit={editable} files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
               </div>
             )}
 
@@ -1026,7 +1030,7 @@
     const p = await AXAuth.requireLogin();   // 로그인 안 했으면 로그인 화면으로 이동
     if (!p) return;
     const team = TEAMS.find((t) => t.name === p.team);
-    const user = { name: p.name || p.login_id, teamId: team ? team.id : null, team: p.team || '' };
+    const user = { name: p.name || p.login_id, teamId: team ? team.id : null, team: p.team || '', admin: p.role === 'admin' };
     ReactDOM.createRoot(document.getElementById('root')).render(<App user={user} />);
   })();
   </script>

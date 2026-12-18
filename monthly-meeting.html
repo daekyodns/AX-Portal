@@ -1284,7 +1284,7 @@
       try {
         next._version = await Storage.saveDoc(key, sec.id, next);
       } catch (e) {
-        if (!(e instanceof MeetingConflict)) { setToast(/permission/i.test(e.message) ? `${sec.name}은(는) 담당 부서(${sec.teams.join(', ')})와 관리자만 작성할 수 있습니다.` : e.message); return false; }
+        if (!(e instanceof MeetingConflict)) { setToast(/permission|관리자만 작성/i.test(e.message) ? `${sec.name}은(는) 담당 부서(${sec.teams.join(', ')})와 관리자만 작성할 수 있습니다.` : e.message); return false; }
         try {
           const fresh = await Storage.getDoc(key, sec.id);
           const ff = flatten(sec, fresh, info);

@@ -63,7 +63,9 @@
    *    표: [구분] → [부문] → [주요 추진업무]
    *    - 부문(작성 단위)마다 한 칸씩 작성합니다. 매주 부문별로 저장됩니다.
    *    - 주요 추진업무 한 건 = 굵은 항목 한 줄 + '→' 세부 내용 여러 줄
-   *    - teams: 로그인한 직원의 소속(auth.js TEAMS)이 여기에 있으면 그 부문 탭이 먼저 열립니다.
+   *    - teams: 그 부문을 작성·수정할 수 있는 소속 (auth.js TEAMS). 관리자는 모든 부문 가능.
+   *      ※ 서버(supabase/meeting-permissions.sql)에도 같은 규칙이 있으니 함께 고쳐야 합니다.
+   *    - home: false 면 그 소속이어도 이 부문 탭을 먼저 열지 않습니다.
    *    - 부문 추가: units 배열에 객체 하나 추가 (id 는 영문, 중복 불가)
    *    - 구분에 부문이 하나뿐이면(경영서비스실·위더그린) PPT처럼 두 칸을 합쳐 보여 줍니다.
    * ============================================================ */
@@ -72,7 +74,7 @@
 
   const DIVISIONS = [
     { id: 'golf', name: '골프레저사업', units: [
-      { id: 'golf-common', name: '골프장공통' },
+      { id: 'golf-common', name: '골프장공통', teams: ['마이다스밸리 청평 G.C', '마이다스레이크 이천 G&R'], home: false },
       { id: 'valley', name: '마이다스밸리', teams: ['마이다스밸리 청평 G.C'] },
       { id: 'lake', name: '마이다스레이크', teams: ['마이다스레이크 이천 G&R'] },
     ] },
@@ -83,7 +85,7 @@
       { id: 'fnb', name: '식음사업', teams: ['식음사업부'] },
     ] },
     { id: 'mgmt', name: '경영서비스실', units: [{ id: 'mgmt', name: '경영서비스실', teams: ['경영지원팀'] }] },
-    { id: 'withgreen', name: '위더그린', units: [{ id: 'withgreen', name: '위더그린' }] },
+    { id: 'withgreen', name: '위더그린', units: [{ id: 'withgreen', name: '위더그린', teams: ['개발기획팀'], home: false }] },
   ];
   const UNITS = DIVISIONS.flatMap((d) => d.units.map((u) => ({ ...u, div: d, solo: d.units.length === 1 })));
   const unitById = (id) => UNITS.find((u) => u.id === id);
@@ -278,19 +280,19 @@
     );
   }
 
-  function ItemCell({ item, index, count, editing, actions, setEditingId }) {
+  function ItemCell({ item, index, count, readOnly, editing, actions, setEditingId }) {
     const [confirmDel, setConfirmDel] = useState(false);
     if (editing) return <ItemEditor item={item} onSave={(d) => actions.saveItem(item, d)} onCancel={() => setEditingId(null)} />;
     return (
       <div className="group">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1"><ItemView item={item} /></div>
-          <div className="no-print flex shrink-0 gap-0.5 transition md:opacity-0 md:group-hover:opacity-100">
+          {!readOnly && <div className="no-print flex shrink-0 gap-0.5 transition md:opacity-0 md:group-hover:opacity-100">
             <button onClick={() => actions.moveItem(item, -1)} disabled={index === 0} title="위로" className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-navy-700 disabled:opacity-30"><Icon name="ArrowUp" className="h-4 w-4" /></button>
             <button onClick={() => actions.moveItem(item, 1)} disabled={index === count - 1} title="아래로" className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-navy-700 disabled:opacity-30"><Icon name="ArrowDown" className="h-4 w-4" /></button>
             <button onClick={() => setEditingId(item.id)} title="수정" className="rounded p-1.5 text-slate-400 hover:bg-navy-50 hover:text-navy-700"><Icon name="Pencil" className="h-4 w-4" /></button>
             <button onClick={() => setConfirmDel(true)} title="삭제" className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="Trash2" className="h-4 w-4" /></button>
-          </div>
+          </div>}
         </div>
         {item.updatedBy && (
           <button onClick={() => actions.openHistory(item.id)} className="no-print mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-navy-600">
@@ -339,9 +341,9 @@
   }
 
   /* ---------------- 부문 한 칸 작성 화면 ---------------- */
-  function UnitSheet({ unit, doc, editingId, setEditingId, actions }) {
+  function UnitSheet({ unit, doc, readOnly, editingId, setEditingId, actions }) {
     const items = doc.items || [];
-    const rows = items.length + 1; // + 추가 줄
+    const rows = items.length + (readOnly ? 0 : 1); // + 추가 줄
     return (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] border-collapse">
@@ -351,11 +353,14 @@
               <tr key={it.id} className={`align-top ${editingId === it.id ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}`}>
                 {i === 0 && <UnitCells unit={unit} rowSpan={rows} />}
                 <td className="border border-slate-300 px-3 py-2.5">
-                  <ItemCell item={it} index={i} count={items.length} editing={editingId === it.id} actions={actions} setEditingId={setEditingId} />
+                  <ItemCell item={it} index={i} count={items.length} readOnly={readOnly} editing={editingId === it.id} actions={actions} setEditingId={setEditingId} />
                 </td>
               </tr>
             ))}
-            <tr className={`align-top ${editingId === 'new' ? 'bg-amber-50/40' : ''}`}>
+            {readOnly && items.length === 0 && (
+              <tr className="align-top"><UnitCells unit={unit} rowSpan={1} /><td className="border border-slate-300 px-3 py-2.5 text-sm text-slate-300">미작성</td></tr>
+            )}
+            {!readOnly && <tr className={`align-top ${editingId === 'new' ? 'bg-amber-50/40' : ''}`}>
               {items.length === 0 && <UnitCells unit={unit} rowSpan={1} />}
               <td className="border border-slate-300 px-3 py-2">
                 {editingId === 'new'
@@ -364,7 +369,7 @@
                       <Icon name="Plus" className="h-4 w-4" /> 주요 추진업무 추가
                     </button>}
               </td>
-            </tr>
+            </tr>}
           </tbody>
         </table>
       </div>
@@ -372,7 +377,7 @@
   }
 
   /* ---------------- 전체 모아보기 = PPT 한 장 ---------------- */
-  function GroupSheet({ docs, compact, onOpenUnit }) {
+  function GroupSheet({ docs, compact, onOpenUnit, canEdit }) {
     return (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] border-collapse">
@@ -387,7 +392,7 @@
                   <td className="border border-slate-300 px-3 py-2.5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1"><UnitItems doc={docs?.[u.id]} compact={compact} /></div>
-                      {onOpenUnit && (
+                      {onOpenUnit && canEdit?.(u) && (
                         <button onClick={() => onOpenUnit(u.id)} title={`${u.name} ${sm.written ? '수정' : '작성'}`}
                           className="shrink-0 rounded p-1.5 text-slate-400 transition hover:bg-navy-50 hover:text-navy-700 md:opacity-0 md:group-hover:opacity-100">
                           <Icon name="Pencil" className="h-4 w-4" />
@@ -791,6 +796,8 @@
     };
 
     const unit = unitById(unitId);
+    const canEdit = (u) => !!u && (user.admin || u.teams.includes(user.team));
+    const editable = canEdit(unit);
     const sm = unitSummary(doc);
     const info = weekInfo(weekKey);
     const docs = yearDocs[weekKey] || {};
@@ -814,7 +821,7 @@
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-xs font-semibold text-white">{user.name.slice(-2)}</span>
                 <span className="text-left leading-tight">
                   <span className="block text-sm font-semibold text-slate-800">{user.name}</span>
-                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}</span>
+                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}{user.admin ? ' · 관리자' : ''}</span>
                 </span>
               </a>
             </div>
@@ -826,7 +833,7 @@
             <PeriodNav year={year} month={month} weekKey={weekKey} yearDocs={yearDocs} todayKey={todayKey}
               onYear={goYear} onMonth={goMonth} onWeek={(k) => { setWeekKey(k); setView('week'); }} />
             <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
-              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 다른 창에 다녀오면 최신 내용으로 바뀝니다.
+              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 다른 창에 다녀오면 최신 내용으로 바뀝니다. 각 칸은 담당 부서와 관리자만 작성할 수 있습니다.
               <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
                 <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
               </button>
@@ -855,8 +862,8 @@
                   </div>
                   <Btn onClick={() => setPrinting('all')}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
                 </div>
-                <p className="mb-3 text-xs text-slate-400">부문 칸의 연필 버튼을 누르면 그 부문을 작성·수정할 수 있습니다.</p>
-                <GroupSheet docs={docs} onOpenUnit={setUnitId} />
+                <p className="mb-3 text-xs text-slate-400">연필 버튼이 보이는 부문은 작성·수정할 수 있습니다. (담당 부서와 관리자만 작성 가능)</p>
+                <GroupSheet docs={docs} onOpenUnit={setUnitId} canEdit={canEdit} />
                 <MeetingFiles.Summary groups={UNITS.map((u) => ({ name: unitLabel(u), files: docs[u.id]?.files }))} />
               </div>
             )}
@@ -872,14 +879,15 @@
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {sm.total === 0 && prevUsable && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난 보고 불러오기 ({weekInfo(prevDoc.weekKey).label})</Btn>}
+                    {editable && sm.total === 0 && prevUsable && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난 보고 불러오기 ({weekInfo(prevDoc.weekKey).label})</Btn>}
                     <Btn onClick={() => setHistory({ itemId: null })}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>
                     <Btn onClick={() => setPrinting('one')}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
                   </div>
                 </div>
                 {sm.last && <p className="mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>}
-                <UnitSheet unit={unit} doc={doc} editingId={editingId} setEditingId={setEditingId} actions={actions} />
-                <MeetingFiles.List files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
+                {!editable && <p className="no-print mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {unit.teams.join(', ')} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)</p>}
+                <UnitSheet unit={unit} doc={doc} readOnly={!editable} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+                <MeetingFiles.List canEdit={editable} files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
               </div>
             )}
 
@@ -909,8 +917,8 @@
   (async () => {
     const p = await AXAuth.requireLogin();   // 로그인 안 했으면 로그인 화면으로 이동
     if (!p) return;
-    const unit = UNITS.find((u) => (u.teams || []).includes(p.team));
-    const user = { name: p.name || p.login_id, unitId: unit ? unit.id : null, team: p.team || '' };
+    const unit = UNITS.find((u) => u.home !== false && u.teams.includes(p.team));
+    const user = { name: p.name || p.login_id, unitId: unit ? unit.id : null, team: p.team || '', admin: p.role === 'admin' };
     ReactDOM.createRoot(document.getElementById('root')).render(<App user={user} />);
   })();
   </script>

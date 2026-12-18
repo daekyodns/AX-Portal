@@ -33,6 +33,7 @@
     if (/should be different/i.test(m)) return '지금 쓰는 비밀번호와 다른 비밀번호를 입력해 주세요.';
     if (/Database error saving new user|signup disabled/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
     if (/Signups not allowed/i.test(m)) return '회원가입은 막혀 있습니다. 관리자에게 계정을 요청해 주세요.';
+    if (/no permission/i.test(m)) return '담당 부서와 관리자만 작성할 수 있습니다.';
     if (/admin only/i.test(m)) return '관리자만 할 수 있습니다.';
     if (/use account page/i.test(m)) return '본인 비밀번호는 [내 정보]에서 바꿔 주세요.';
     if (/member not found/i.test(m)) return '회원을 찾을 수 없습니다.';

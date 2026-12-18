@@ -70,6 +70,8 @@
    * 단위: 금액은 천원(VAT 별도) — 엑셀과 같습니다.
    * ============================================================ */
   const REPORT_TITLE = '골프장 매출리포트';
+  /* teams: 그 골프장 리포트·월별 목표를 작성할 수 있는 소속 (관리자는 모두 가능). 휴장 기간 안내는 청평이 작성.
+   * ※ 서버(supabase/meeting-permissions.sql)에도 같은 규칙이 있으니 함께 고쳐야 합니다. */
   const CLUBS = [
     { id: 'valley', name: '마이다스밸리 청평', short: '청평', title: '마이다스 밸리 청평 골프클럽 Weekly Performance Report', teams: ['마이다스밸리 청평 G.C'], match: /밸리|청평/ },
     { id: 'lake', name: '마이다스레이크 이천', short: '이천', title: '마이다스 레이크 이천 골프앤리조트 Weekly Performance Report', teams: ['마이다스레이크 이천 G&R'], match: /레이크|이천/ },
@@ -359,7 +361,7 @@
     return { info, blocks, total: combine(blocks), missing };
   }
 
-  function CombinedView({ weekKey, docs, targets, settings, onEditClosure, onOpenClub }) {
+  function CombinedView({ weekKey, docs, targets, settings, onEditClosure, onOpenClub, canEdit }) {
     const { info, blocks, total, missing } = combinedData(weekKey, docs, targets);
     return (
       <div className="space-y-6">
@@ -367,7 +369,7 @@
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
             <Icon name="AlertTriangle" className="h-4 w-4" />
             {missing.map((c) => c.name).join(', ')} 의 {info.label} 리포트가 아직 없습니다. 작성되면 자동으로 합쳐집니다.
-            {missing.map((c) => <Btn key={c.id} className="!py-1" onClick={() => onOpenClub(c.id)}>{c.short} 작성하기</Btn>)}
+            {missing.filter((c) => canEdit?.(c)).map((c) => <Btn key={c.id} className="!py-1" onClick={() => onOpenClub(c.id)}>{c.short} 작성하기</Btn>)}
           </div>
         )}
         <Dashboard rows={total} info={info} />
@@ -542,7 +544,7 @@
   /* ============================================================
    * 월별 목표 (통합본 '연간 누적 목표' 계산용)
    * ============================================================ */
-  function TargetsView({ year, targets, onSave, onHistory }) {
+  function TargetsView({ year, targets, canEdit, onSave, onHistory }) {
     const [draft, setDraft] = useState(null);
     const start = () => setDraft(Object.fromEntries(CLUBS.map((c) => [c.id, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, Object.fromEntries(ITEMS.map((it) => [it.id, targets?.[c.id]?.months?.[i + 1]?.[it.id] ?? '']))]))])));
     const bad = draft && CLUBS.some((c) => Object.values(draft[c.id]).some((mo) => Object.values(mo).some((v) => isNaN(parseNum(v)))));
@@ -552,7 +554,7 @@
           <p className="text-sm text-slate-500">통합본의 <b>연간 누적 목표</b> = 1월부터 이번 달까지 월별 목표의 합입니다. (이번 달은 골프장 리포트의 '당월 목표'를 씁니다)</p>
           {draft
             ? <div className="flex gap-2"><Btn onClick={() => setDraft(null)}>취소</Btn><Btn variant="primary" disabled={bad} onClick={async () => { if (await onSave(draft)) setDraft(null); }}><Icon name="Save" className="h-4 w-4" /> 저장</Btn></div>
-            : <div className="flex gap-2"><Btn onClick={onHistory}><Icon name="History" className="h-4 w-4" /> 수정 이력</Btn><Btn variant="primary" onClick={start}><Icon name="Pencil" className="h-4 w-4" /> 목표 수정</Btn></div>}
+            : <div className="flex gap-2"><Btn onClick={onHistory}><Icon name="History" className="h-4 w-4" /> 수정 이력</Btn>{CLUBS.some(canEdit) && <Btn variant="primary" onClick={start}><Icon name="Pencil" className="h-4 w-4" /> 목표 수정</Btn>}</div>}
         </div>
         {CLUBS.map((c) => {
           const tot = (k) => ITEMS.reduce((s, it) => addN(s, isNum(targets?.[c.id]?.months?.[k]?.[it.id]) ? targets[c.id].months[k][it.id] : null), null);
@@ -568,7 +570,7 @@
                         <td className={`${th} bg-white text-left`}>{it.label}</td>
                         {Array.from({ length: 12 }, (_, i) => (
                           <td key={i} className={td}>
-                            {draft
+                            {draft && canEdit(c)
                               ? <input value={draft[c.id][i + 1][it.id]} inputMode="decimal"
                                   onChange={(e) => setDraft((d) => { const n = clone(d); n[c.id][i + 1][it.id] = e.target.value; return n; })}
                                   className={`w-full min-w-[60px] rounded border px-1 py-0.5 text-right text-[12px] ${isNaN(parseNum(draft[c.id][i + 1][it.id])) ? 'border-rose-400 bg-rose-50' : 'border-slate-300 bg-amber-50/40'}`} />
@@ -944,7 +946,7 @@
     };
 
     const saveTargets = async (d) => {
-      for (const c of CLUBS) {
+      for (const c of CLUBS.filter(canEdit)) {
         const base = targets[c.id] || { year, unitId: `targets-${c.id}`, months: {}, history: [] };
         const changes = [];
         const months = {};
@@ -985,6 +987,8 @@
       URL.revokeObjectURL(a.href);
     };
 
+    const canEdit = (c) => !!c && (user.admin || c.teams.includes(user.team));
+    const editable = canEdit(club);
     const info = weekInfo(weekKey);
     const docs = yearDocs[weekKey] || {};
     const ready = !!(club && doc && doc.unitId === club.id && doc.weekKey === weekKey);
@@ -1009,7 +1013,7 @@
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-600 text-xs font-semibold text-white">{user.name.slice(-2)}</span>
                 <span className="text-left leading-tight">
                   <span className="block text-sm font-semibold text-slate-800">{user.name}</span>
-                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}</span>
+                  <span className="block text-[11px] text-slate-500">{user.team || '소속 미지정'}{user.admin ? ' · 관리자' : ''}</span>
                 </span>
               </a>
             </div>
@@ -1021,7 +1025,7 @@
             <PeriodNav year={year} month={month} weekKey={weekKey} yearDocs={yearDocs} latestKey={latestKey}
               onYear={goYear} onMonth={goMonth} onWeek={(k) => { setWeekKey(k); setView('week'); }} />
             <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
-              <b>자동 통합</b> — 청평·이천 리포트를 저장하면 ① 통합본과 대시보드가 바로 다시 계산됩니다. 로그인한 직원 모두가 같은 내용을 봅니다.
+              <b>자동 통합</b> — 청평·이천 리포트를 저장하면 ① 통합본과 대시보드가 바로 다시 계산됩니다. 로그인한 직원 모두가 같은 내용을 보고, 작성은 담당 골프장과 관리자만 할 수 있습니다.
               <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
                 <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
               </button>
@@ -1067,7 +1071,7 @@
                   <Btn onClick={() => setPrinting(true)}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT</Btn>
                 </div>
                 <CombinedView weekKey={weekKey} docs={docs} targets={tgt} settings={settings}
-                  onOpenClub={setTab} onEditClosure={() => setClosureDraft(settings?.closure ?? DEFAULT_CLOSURE)} />
+                  onOpenClub={setTab} canEdit={canEdit} onEditClosure={canEdit(clubById('valley')) ? () => setClosureDraft(settings?.closure ?? DEFAULT_CLOSURE) : null} />
                 <MeetingFiles.Summary groups={CLUBS.map((c) => ({ name: c.name, files: docs[c.id]?.files }))} />
                 {closureDraft !== null && (
                   <div className="mt-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
@@ -1102,20 +1106,21 @@
                       </>
                     ) : (
                       <>
-                        <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => importFile(e.target.files[0])} />
-                        <Btn variant="green" disabled={importing} onClick={() => fileRef.current.click()}><Icon name="FileSpreadsheet" className="h-4 w-4" /> {importing ? '읽는 중...' : '엑셀 파일 불러오기'}</Btn>
-                        {!docWritten(doc) && prevDoc && <Btn onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 불러오기 ({weekInfo(prevDoc.weekKey).label})</Btn>}
-                        <Btn onClick={() => startEdit()}><Icon name="Pencil" className="h-4 w-4" /> 직접 입력·수정</Btn>
+                        {editable && <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => importFile(e.target.files[0])} />}
+                        {editable && <Btn variant="green" disabled={importing} onClick={() => fileRef.current.click()}><Icon name="FileSpreadsheet" className="h-4 w-4" /> {importing ? '읽는 중...' : '엑셀 파일 불러오기'}</Btn>}
+                        {editable && !docWritten(doc) && prevDoc && <Btn onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난주 불러오기 ({weekInfo(prevDoc.weekKey).label})</Btn>}
+                        {editable && <Btn onClick={() => startEdit()}><Icon name="Pencil" className="h-4 w-4" /> 직접 입력·수정</Btn>}
                         <Btn onClick={() => setHistory({ title: club.name, sub: info.full, items: doc.history || [] })}><Icon name="History" className="h-4 w-4" /> 수정 이력 {doc.history?.length > 0 && <span className="rounded-full bg-navy-50 px-1.5 text-xs text-navy-700">{doc.history.length}</span>}</Btn>
                         <Btn onClick={() => setPrinting(true)}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT</Btn>
                       </>
                     )}
                   </div>
                 </div>
+                {!editable && <p className="no-print mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {club.name} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)</p>}
                 {draft && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">노란 칸에 숫자를 넣으면 증감·달성율·총매출·가동률·객단가는 자동으로 계산됩니다. (금액 단위: 천원)</p>}
                 <ClubSheet club={club} doc={doc} info={info} draft={draft} setDraft={setDraft} />
                 <div className="mt-5"><ClubMemo doc={doc} info={info} draft={draft} setDraft={setDraft} /></div>
-                {!draft && <MeetingFiles.List files={doc.files} folder={`sales/${weekKey}/${club.id}`} by={by()} onAdd={(list) => saveFiles([...(doc.files || []), ...list], `첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, '파일을 올렸습니다.')} onDelete={(f) => saveFiles((doc.files || []).filter((x) => x.id !== f.id), `첨부 파일 삭제: ${f.name}`, '파일을 삭제했습니다.')} />}
+                {!draft && <MeetingFiles.List canEdit={editable} files={doc.files} folder={`sales/${weekKey}/${club.id}`} by={by()} onAdd={(list) => saveFiles([...(doc.files || []), ...list], `첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, '파일을 올렸습니다.')} onDelete={(f) => saveFiles((doc.files || []).filter((x) => x.id !== f.id), `첨부 파일 삭제: ${f.name}`, '파일을 삭제했습니다.')} />}
               </div>
             )}
             {view === 'week' && club && !ready && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">불러오는 중...</div>}
@@ -1123,7 +1128,7 @@
             {view === 'week' && tab === 'targets' && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
                 <h2 className="mb-4 text-xl font-bold text-slate-900">{year}년 월별 목표</h2>
-                <TargetsView year={year} targets={tgt} onSave={saveTargets}
+                <TargetsView year={year} targets={tgt} canEdit={canEdit} onSave={saveTargets}
                   onHistory={() => setHistory({ title: `${year}년 월별 목표`, sub: '청평·이천', items: CLUBS.flatMap((c) => targets[c.id]?.history || []).sort((a, b) => (a.at < b.at ? 1 : -1)) })} />
               </div>
             )}
@@ -1151,7 +1156,7 @@
     const p = await AXAuth.requireLogin();   // 로그인 안 했으면 로그인 화면으로 이동
     if (!p) return;
     const c = CLUBS.find((x) => x.teams.includes(p.team));
-    const user = { name: p.name || p.login_id, clubId: c ? c.id : null, team: p.team || '' };
+    const user = { name: p.name || p.login_id, clubId: c ? c.id : null, team: p.team || '', admin: p.role === 'admin' };
     ReactDOM.createRoot(document.getElementById('root')).render(<App user={user} />);
   })();
   </script>
