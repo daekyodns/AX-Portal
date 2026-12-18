@@ -8,9 +8,10 @@
  *  - 가로·세로 크기를 함께 저장해서, 사진이 늦게 불러와져도 표 모양(인쇄 쪽 나누기)이 바뀌지 않습니다.
  *
  *   MeetingImages.Strip   ({ images, size })            → 보기용 썸네일 줄 (누르면 크게 보기)
- *   MeetingImages.Editor  ({ images, onChange, kind })  → 작성용 (추가·삭제·순서, 붙여넣기·끌어놓기)
- *     붙여넣기: 글자와 이미지가 함께 복사됐으면 글자는 커서 자리에, 이미지는 아래 이미지 칸에 들어갑니다.
- *     pasteTarget(ref) 안에서 붙여넣은 것을 받습니다. 없으면 Editor를 감싼 가장 가까운 data-paste-scope 요소 안에서 받습니다.
+ *   MeetingImages.Editor  ({ images, onChange, kind })  → 작성용 (추가·삭제·순서)
+ *     이미지는 [이미지 추가]를 눌러 파일을 고르거나 열린 칸에 붙여넣을 때(또는 파일을 끌어놓을 때)만 들어갑니다.
+ *     내용 칸에 붙여넣으면 글자만 들어가고, 이미지만 복사한 경우에는 [이미지 추가]를 쓰라고 안내합니다.
+ *     안내할 범위: pasteTarget(ref) 안. 없으면 Editor를 감싼 가장 가까운 data-paste-scope 요소 안.
  *   MeetingImages.fromClipboard(event) → 붙여넣은 이미지 파일 목록
  */
 (function () {
@@ -92,50 +93,6 @@
     .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
     .map((it) => it.getAsFile()).filter(Boolean);
 
-  /* ---------- 글과 함께 복사된 이미지 (Word·아웃룩·웹페이지) ---------- */
-  const MAGIC = { png: '89504e47', jpeg: 'ffd8ff' };
-  const hexFile = (hex, type) => {
-    const at = hex.indexOf(MAGIC[type]);
-    if (at < 0) return null;
-    const n = (hex.length - at) >> 1, b = new Uint8Array(n);
-    for (let i = 0; i < n; i++) b[i] = parseInt(hex.substr(at + i * 2, 2), 16);
-    return new File([b], 'image.png', { type: `image/${type}` });
-  };
-  // Word는 글 속 그림을 RTF 안에 16진수로 넣어 줍니다.
-  function fromRtf(rtf) {
-    const out = [], re = /\\(png|jpeg)blip/g;
-    let m;
-    while ((m = re.exec(rtf))) {
-      let from = re.lastIndex;
-      const uidAt = rtf.indexOf('{\\*\\blipuid', from), close = rtf.indexOf('}', from);
-      if (uidAt >= 0 && uidAt < close) from = close + 1;
-      const end = rtf.indexOf('}', from);
-      if (end < 0) break;
-      const f = hexFile(rtf.slice(from, end).replace(/\s+/g, '').toLowerCase(), m[1]);
-      if (f) out.push(f);
-      re.lastIndex = end;
-    }
-    return out;
-  }
-  // 글 속 이미지 → { files: 바로 쓸 수 있는 것, urls: 주소로 받아야 하는 것, lost: 가져올 수 없는 것의 수 }
-  function embedded(html, rtf) {
-    const none = { files: [], urls: [], lost: 0 };
-    if (!/<img|<v:imagedata/i.test(html)) return none;
-    const inRtf = fromRtf(rtf);
-    if (inRtf.length) return { ...none, files: inRtf };
-    const srcs = Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img'))
-      .filter((i) => !['width', 'height'].some((k) => i.hasAttribute(k) && parseFloat(i.getAttribute(k)) < 40)) // 아이콘·추적용 점 제외
-      .map((i) => i.getAttribute('src') || '');
-    const urls = srcs.filter((s) => /^(https?:|data:image\/)/i.test(s));
-    return { files: [], urls, lost: srcs.length - urls.length };
-  }
-  async function download(url) {
-    const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-    if (!r.ok) throw new Error(String(r.status));
-    const b = await r.blob();
-    if (!TYPES.includes(b.type)) throw new Error('type');
-    return new File([b], 'image.png', { type: b.type });
-  }
   const handled = new WeakSet(); // 안쪽 칸이 이미 받은 붙여넣기는 바깥 칸이 다시 받지 않음
 
   /* ---------- 그림 한 장 (크기를 미리 잡아 둠) ---------- */
@@ -196,6 +153,9 @@
     const [busy, setBusy] = useState(0);
     const [err, setErr] = useState('');
     const [note, setNote] = useState('');
+    const [adding, setAdding] = useState(false); // [이미지 추가]를 눌러 넣는 칸이 열려 있는지
+    const zoneRef = useRef(null);
+    useEffect(() => { if (adding && zoneRef.current) zoneRef.current.focus(); }, [adding]);
     const [over, setOver] = useState(false);
     const [open, setOpen] = useState(null);
     const fileRef = useRef(null);
@@ -222,35 +182,24 @@
       }
     }
 
-    // 글 속 이미지를 받아서 추가. 못 가져온 것은 알려 줌
-    async function addEmbedded({ files, urls, lost }) {
-      setErr(''); setNote('');
-      setBusy((b) => b + 1);
-      const got = await Promise.allSettled(urls.slice(0, MAX_COUNT).map(download));
-      setBusy((b) => b - 1);
-      const ok = [...files, ...got.filter((g) => g.status === 'fulfilled').map((g) => g.value)];
-      const miss = lost + got.filter((g) => g.status === 'rejected').length;
-      if (ok.length) await add(ok);
-      if (miss) setErr(`글자는 붙여넣었지만 글 속 이미지 ${miss}장은 가져오지 못했습니다. 그 이미지만 따로 복사해서 붙여넣어 주세요.`);
-    }
+    // [이미지 추가]로 연 칸에 붙여넣기
+    const pasteImage = (e) => {
+      e.preventDefault();
+      const fs = fromClipboard(e);
+      if (!fs.length) { setErr('복사한 이미지가 없습니다. 이미지를 복사한 뒤 다시 붙여넣거나 [파일 선택]을 눌러 주세요.'); return; }
+      setAdding(false);
+      add(fs);
+    };
 
-    // 내용 칸에 붙여넣기(Ctrl+V): 글자는 브라우저가 커서 자리에 넣고, 이미지는 여기서 추가
+    // 내용 칸에 붙여넣기: 글자는 브라우저가 넣고 이미지는 넣지 않음. 이미지만 복사했으면 방법을 안내
     useEffect(() => {
       const el = (pasteTarget && pasteTarget.current) || (rootRef.current && rootRef.current.closest('[data-paste-scope]'));
       if (!el) return;
       const onPaste = (e) => {
-        if (handled.has(e) || !e.clipboardData) return;
-        const hasText = !!e.clipboardData.getData('text/plain').trim();
-        if (hasText && e.target.tagName === 'INPUT') return; // 제목 같은 한 줄 칸에는 글자만
-        const fs = fromClipboard(e);
-        if (fs.length) {
-          handled.add(e);
-          if (!hasText) e.preventDefault();
-          add(fs).then(() => { if (hasText) setNote('글자와 이미지를 함께 붙여넣었습니다. 이미지가 필요 없으면 이미지의 ×를 누르세요. (글자만 붙여넣기: Ctrl+Shift+V)'); });
-          return;
-        }
-        const em = embedded(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/rtf'));
-        if (em.files.length || em.urls.length || em.lost) { handled.add(e); addEmbedded(em); }
+        if (handled.has(e) || !e.clipboardData || (rootRef.current && rootRef.current.contains(e.target))) return;
+        handled.add(e);
+        const onlyImage = !e.clipboardData.getData('text/plain').trim() && fromClipboard(e).length > 0;
+        setNote(onlyImage ? '내용 칸에는 글자만 들어갑니다. 이미지는 [+ 이미지 추가]를 눌러 넣어 주세요.' : '');
       };
       el.addEventListener('paste', onPaste);
       return () => el.removeEventListener('paste', onPaste);
@@ -278,11 +227,14 @@
             i < list.length - 1 && h('button', { type: 'button', title: '뒤로', onClick: () => move(i, 1) }, '›'),
             h('button', { type: 'button', title: '이미지 빼기', className: 'del', onClick: () => remove(i) }, '×'))))),
       h('div', { className: 'axmi-bar' },
-        h('button', { type: 'button', className: 'axmi-add', disabled: busy > 0, onClick: () => fileRef.current.click() },
-          busy > 0 ? `올리는 중... (${busy})` : '+ 이미지 추가'),
-        h('span', null, '파일 선택 · 끌어놓기 · 내용 칸에 Ctrl+V (글자·이미지 함께 가능) · 한 칸 최대 10장'),
+        h('button', { type: 'button', className: 'axmi-add', disabled: busy > 0, 'aria-expanded': adding, onClick: () => { setErr(''); setNote(''); setAdding(!adding); } },
+          busy > 0 ? `올리는 중... (${busy})` : adding ? '닫기' : '+ 이미지 추가'),
+        h('span', null, '내용 칸에는 글자만 붙여넣어집니다 · 이미지는 [이미지 추가]로 · 한 칸 최대 10장'),
         h('input', { ref: fileRef, type: 'file', accept: TYPES.join(','), multiple: true, hidden: true,
-          onChange: (e) => { add(e.target.files); e.target.value = ''; } })),
+          onChange: (e) => { const fs = Array.from(e.target.files); e.target.value = ''; if (fs.length) { setAdding(false); add(fs); } } })),
+      adding && h('div', { ref: zoneRef, className: 'axmi-zone', tabIndex: 0, onPaste: pasteImage },
+        h('button', { type: 'button', className: 'axmi-add', onClick: () => fileRef.current.click() }, '파일 선택'),
+        h('span', null, '또는 이 칸에서 Ctrl+V로 복사한 이미지 붙여넣기')),
       note && !err && h('div', { className: 'axmi-note' }, note),
       err && h('div', { className: 'axmi-err' }, err),
       open !== null && h(Lightbox, { images: list, index: open, onClose: () => setOpen(null) }));
@@ -312,6 +264,8 @@
   .axmi-add:hover { border-color: #2F4E78; color: #16304F; }
   .axmi-add:disabled { opacity: .6; cursor: default; }
   .axmi-note { margin-top: 6px; font-size: 12px; color: #236642; }
+  .axmi-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #F1F4F9; font-size: 12px; color: #475569; }
+  .axmi-zone:focus { outline: none; border-color: #2F4E78; box-shadow: 0 0 0 2px #DFE6F0; }
   .axmi-err { margin-top: 6px; font-size: 12px; color: #be123c; }
   .axmi-lb { position: fixed; inset: 0; z-index: 3000; background: rgba(2,6,23,.88); display: flex; align-items: center; justify-content: center; padding: 56px 64px 24px; }
   .axmi-lb > img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; background: #fff; }
