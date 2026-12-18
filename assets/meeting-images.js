@@ -9,6 +9,8 @@
  *
  *   MeetingImages.Strip   ({ images, size })            → 보기용 썸네일 줄 (누르면 크게 보기)
  *   MeetingImages.Editor  ({ images, onChange, kind })  → 작성용 (추가·삭제·순서, 붙여넣기·끌어놓기)
+ *     붙여넣기: 글자와 이미지가 함께 복사됐으면 글자는 커서 자리에, 이미지는 아래 이미지 칸에 들어갑니다.
+ *     pasteTarget(ref) 안에서 붙여넣은 것을 받습니다. 없으면 Editor를 감싼 가장 가까운 data-paste-scope 요소 안에서 받습니다.
  *   MeetingImages.fromClipboard(event) → 붙여넣은 이미지 파일 목록
  */
 (function () {
@@ -90,6 +92,52 @@
     .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
     .map((it) => it.getAsFile()).filter(Boolean);
 
+  /* ---------- 글과 함께 복사된 이미지 (Word·아웃룩·웹페이지) ---------- */
+  const MAGIC = { png: '89504e47', jpeg: 'ffd8ff' };
+  const hexFile = (hex, type) => {
+    const at = hex.indexOf(MAGIC[type]);
+    if (at < 0) return null;
+    const n = (hex.length - at) >> 1, b = new Uint8Array(n);
+    for (let i = 0; i < n; i++) b[i] = parseInt(hex.substr(at + i * 2, 2), 16);
+    return new File([b], 'image.png', { type: `image/${type}` });
+  };
+  // Word는 글 속 그림을 RTF 안에 16진수로 넣어 줍니다.
+  function fromRtf(rtf) {
+    const out = [], re = /\\(png|jpeg)blip/g;
+    let m;
+    while ((m = re.exec(rtf))) {
+      let from = re.lastIndex;
+      const uidAt = rtf.indexOf('{\\*\\blipuid', from), close = rtf.indexOf('}', from);
+      if (uidAt >= 0 && uidAt < close) from = close + 1;
+      const end = rtf.indexOf('}', from);
+      if (end < 0) break;
+      const f = hexFile(rtf.slice(from, end).replace(/\s+/g, '').toLowerCase(), m[1]);
+      if (f) out.push(f);
+      re.lastIndex = end;
+    }
+    return out;
+  }
+  // 글 속 이미지 → { files: 바로 쓸 수 있는 것, urls: 주소로 받아야 하는 것, lost: 가져올 수 없는 것의 수 }
+  function embedded(html, rtf) {
+    const none = { files: [], urls: [], lost: 0 };
+    if (!/<img|<v:imagedata/i.test(html)) return none;
+    const inRtf = fromRtf(rtf);
+    if (inRtf.length) return { ...none, files: inRtf };
+    const srcs = Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img'))
+      .filter((i) => !['width', 'height'].some((k) => i.hasAttribute(k) && parseFloat(i.getAttribute(k)) < 40)) // 아이콘·추적용 점 제외
+      .map((i) => i.getAttribute('src') || '');
+    const urls = srcs.filter((s) => /^(https?:|data:image\/)/i.test(s));
+    return { files: [], urls, lost: srcs.length - urls.length };
+  }
+  async function download(url) {
+    const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!r.ok) throw new Error(String(r.status));
+    const b = await r.blob();
+    if (!TYPES.includes(b.type)) throw new Error('type');
+    return new File([b], 'image.png', { type: b.type });
+  }
+  const handled = new WeakSet(); // 안쪽 칸이 이미 받은 붙여넣기는 바깥 칸이 다시 받지 않음
+
   /* ---------- 그림 한 장 (크기를 미리 잡아 둠) ---------- */
   function Pic({ img, height, onClick }) {
     const [src, setSrc] = useState(null);
@@ -147,14 +195,17 @@
   function Editor({ images, onChange, kind, pasteTarget }) {
     const [busy, setBusy] = useState(0);
     const [err, setErr] = useState('');
+    const [note, setNote] = useState('');
     const [over, setOver] = useState(false);
     const [open, setOpen] = useState(null);
     const fileRef = useRef(null);
     const list = images || [];
     const latest = useRef(list); latest.current = list;
+    const change = useRef(onChange); change.current = onChange;
+    const rootRef = useRef(null);
 
     async function add(files) {
-      setErr('');
+      setErr(''); setNote('');
       const room = MAX_COUNT - latest.current.length;
       if (room <= 0) { setErr(`한 칸에는 이미지를 ${MAX_COUNT}장까지 넣을 수 있습니다.`); return; }
       const pick = Array.from(files).slice(0, room);
@@ -164,18 +215,43 @@
         try {
           const img = await upload(f, kind);
           img.fresh = true; // 이번에 올린 것 (취소하면 지움)
-          onChange([...latest.current, img]);
+          change.current([...latest.current, img]);
           latest.current = [...latest.current, img];
         } catch (e) { setErr(e.message); }
         setBusy((b) => b - 1);
       }
     }
 
-    // 내용 칸에 이미지 붙여넣기(Ctrl+V)
+    // 글 속 이미지를 받아서 추가. 못 가져온 것은 알려 줌
+    async function addEmbedded({ files, urls, lost }) {
+      setErr(''); setNote('');
+      setBusy((b) => b + 1);
+      const got = await Promise.allSettled(urls.slice(0, MAX_COUNT).map(download));
+      setBusy((b) => b - 1);
+      const ok = [...files, ...got.filter((g) => g.status === 'fulfilled').map((g) => g.value)];
+      const miss = lost + got.filter((g) => g.status === 'rejected').length;
+      if (ok.length) await add(ok);
+      if (miss) setErr(`글자는 붙여넣었지만 글 속 이미지 ${miss}장은 가져오지 못했습니다. 그 이미지만 따로 복사해서 붙여넣어 주세요.`);
+    }
+
+    // 내용 칸에 붙여넣기(Ctrl+V): 글자는 브라우저가 커서 자리에 넣고, 이미지는 여기서 추가
     useEffect(() => {
-      const el = pasteTarget && pasteTarget.current;
+      const el = (pasteTarget && pasteTarget.current) || (rootRef.current && rootRef.current.closest('[data-paste-scope]'));
       if (!el) return;
-      const onPaste = (e) => { const fs = fromClipboard(e); if (fs.length) { e.preventDefault(); add(fs); } };
+      const onPaste = (e) => {
+        if (handled.has(e) || !e.clipboardData) return;
+        const hasText = !!e.clipboardData.getData('text/plain').trim();
+        if (hasText && e.target.tagName === 'INPUT') return; // 제목 같은 한 줄 칸에는 글자만
+        const fs = fromClipboard(e);
+        if (fs.length) {
+          handled.add(e);
+          if (!hasText) e.preventDefault();
+          add(fs).then(() => { if (hasText) setNote('글자와 이미지를 함께 붙여넣었습니다. 이미지가 필요 없으면 이미지의 ×를 누르세요. (글자만 붙여넣기: Ctrl+Shift+V)'); });
+          return;
+        }
+        const em = embedded(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/rtf'));
+        if (em.files.length || em.urls.length || em.lost) { handled.add(e); addEmbedded(em); }
+      };
       el.addEventListener('paste', onPaste);
       return () => el.removeEventListener('paste', onPaste);
     }, [pasteTarget && pasteTarget.current]);
@@ -188,6 +264,7 @@
     const move = (i, d) => { const n = [...list]; [n[i], n[i + d]] = [n[i + d], n[i]]; onChange(n); };
 
     return h('div', {
+      ref: rootRef,
       className: `axmi-editor${over ? ' over' : ''}`,
       onDragOver: (e) => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setOver(true); } },
       onDragLeave: () => setOver(false),
@@ -203,9 +280,10 @@
       h('div', { className: 'axmi-bar' },
         h('button', { type: 'button', className: 'axmi-add', disabled: busy > 0, onClick: () => fileRef.current.click() },
           busy > 0 ? `올리는 중... (${busy})` : '+ 이미지 추가'),
-        h('span', null, '파일 선택 · 끌어놓기 · 내용 칸에 Ctrl+V 붙여넣기 · 한 칸 최대 10장'),
+        h('span', null, '파일 선택 · 끌어놓기 · 내용 칸에 Ctrl+V (글자·이미지 함께 가능) · 한 칸 최대 10장'),
         h('input', { ref: fileRef, type: 'file', accept: TYPES.join(','), multiple: true, hidden: true,
           onChange: (e) => { add(e.target.files); e.target.value = ''; } })),
+      note && !err && h('div', { className: 'axmi-note' }, note),
       err && h('div', { className: 'axmi-err' }, err),
       open !== null && h(Lightbox, { images: list, index: open, onClose: () => setOpen(null) }));
   }
@@ -233,6 +311,7 @@
   .axmi-add { border: 1px solid #cbd5e1; background: #fff; color: #334155; font-weight: 600; font-size: 12px; border-radius: 8px; padding: 5px 10px; cursor: pointer; }
   .axmi-add:hover { border-color: #2F4E78; color: #16304F; }
   .axmi-add:disabled { opacity: .6; cursor: default; }
+  .axmi-note { margin-top: 6px; font-size: 12px; color: #236642; }
   .axmi-err { margin-top: 6px; font-size: 12px; color: #be123c; }
   .axmi-lb { position: fixed; inset: 0; z-index: 3000; background: rgba(2,6,23,.88); display: flex; align-items: center; justify-content: center; padding: 56px 64px 24px; }
   .axmi-lb > img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; background: #fff; }

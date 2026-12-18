@@ -472,13 +472,12 @@
   }
 
   function ClubMemo({ doc, info, draft, setDraft }) {
-    const ref = useRef(null);
     const editing = !!draft;
     const box = (key, title) => (
       <div className="min-w-0 flex-1">
         <p className="mb-1 text-[13px] font-bold text-slate-800">{title}</p>
         {editing
-          ? <textarea ref={key === 'memoCur' ? ref : undefined} rows={Math.max(3, (draft[key] || '').split('\n').length + 1)} value={draft[key]}
+          ? <textarea rows={Math.max(3, (draft[key] || '').split('\n').length + 1)} value={draft[key]}
               onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
               placeholder={'- 1주차 : ...\n- 2주차 : ...'}
               className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-[12px] leading-relaxed focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-100" />
@@ -486,13 +485,13 @@
       </div>
     );
     return (
-      <div>
+      <div data-paste-scope="">
         <div className="flex flex-col gap-3 md:flex-row">
           {box('memoCur', `◇ ${info.y}년 특이사항`)}
           {box('memoPrev', `◇ ${info.y - 1}년 특이사항`)}
         </div>
         {editing
-          ? <MeetingImages.Editor kind="sales" images={draft.images} pasteTarget={ref} onChange={(imgs) => setDraft((d) => ({ ...d, images: imgs }))} />
+          ? <MeetingImages.Editor kind="sales" images={draft.images} onChange={(imgs) => setDraft((d) => ({ ...d, images: imgs }))} />
           : (doc.images?.length > 0 && <div className="mt-2"><MeetingImages.Strip images={doc.images} size={120} /></div>)}
       </div>
     );
