@@ -1284,7 +1284,7 @@
       try {
         next._version = await Storage.saveDoc(key, sec.id, next);
       } catch (e) {
-        if (!(e instanceof MeetingConflict)) { setToast(/permission/i.test(e.message) ? `${sec.name}은(는) 담당 부서(${sec.teams.join(', ')})만 작성할 수 있습니다.` : e.message); return false; }
+        if (!(e instanceof MeetingConflict)) { setToast(/permission/i.test(e.message) ? `${sec.name}은(는) 담당 부서(${sec.teams.join(', ')})와 관리자만 작성할 수 있습니다.` : e.message); return false; }
         try {
           const fresh = await Storage.getDoc(key, sec.id);
           const ff = flatten(sec, fresh, info);
@@ -1406,7 +1406,7 @@
     const meetingTitle = filled(docs.agenda?.title) ? docs.agenda.title.trim() : `${info.y}년 ${info.m}월 경영회의`;
     const last = doc?.history?.[0];
     const prevUsable = prevDoc && isWritten(sec, prevDoc);
-    const lockMsg = sec ? `${sec.name}은(는) ${sec.teams.join(', ')} 담당자만 작성할 수 있습니다. (보기만 가능)` : '';
+    const lockMsg = sec ? `${sec.name}은(는) ${sec.teams.join(', ')} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)` : '';
 
     return (
       <div className="min-h-screen">
@@ -1435,7 +1435,7 @@
             <PeriodNav year={year} month={month} yearDocs={yearDocs} thisKey={thisKey}
               onYear={(y) => setYear(y)} onMonth={(m) => { setMonth(m); setView('month'); }} />
             <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
-              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 각 칸은 담당 부서만 작성할 수 있습니다 (<Icon name="PencilLine" className="inline h-3 w-3" /> 표시 = 내가 작성 가능).
+              <b>공유 저장</b> — 저장하면 바로 서버에 기록되고, 로그인한 직원 모두가 같은 내용을 봅니다. 각 칸은 담당 부서와 관리자만 작성할 수 있습니다 (<Icon name="PencilLine" className="inline h-3 w-3" /> 표시 = 내가 작성 가능).
               <button onClick={exportJson} className="mt-1.5 flex items-center gap-1 font-semibold text-emerald-900 hover:underline">
                 <Icon name="Download" className="h-3.5 w-3.5" /> 전체 데이터 백업(JSON)
               </button>
@@ -1487,7 +1487,7 @@
                   <div>
                     <p className="text-xs font-semibold text-fairway-600">{meetingTitle}{sec.parent ? ` · ${sec.parent}` : ''}</p>
                     <h2 className="mt-1 text-2xl font-bold text-slate-900">{sec.type === 'review' ? reviewTitle(doc, info) : sec.name}</h2>
-                    <p className="mt-1 text-sm text-slate-500">작성: {sec.teams.join(', ')}{sec.type === 'slides' ? ` · ${(doc.slides || []).length}쪽` : ''}</p>
+                    <p className="mt-1 text-sm text-slate-500">작성: {sec.teams.join(', ')}, 관리자{sec.type === 'slides' ? ` · ${(doc.slides || []).length}쪽` : ''}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {editable && !draft && !written && prevUsable && <Btn variant="green" onClick={copyPrev}><Icon name="Copy" className="h-4 w-4" /> 지난달 불러오기 ({monthInfo(prevDoc.monthKey).label})</Btn>}
