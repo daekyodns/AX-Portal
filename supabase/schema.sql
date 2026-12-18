@@ -98,7 +98,7 @@ drop policy if exists "login_logs: 본인 또는 관리자 조회" on public.log
 create policy "login_logs: 본인 또는 관리자 조회" on public.login_logs
   for select to authenticated using (user_id = auth.uid() or public.is_admin());
 
--- 회원은 이름·팀만 고칠 수 있다 (역할·아이디는 못 고침)
+-- 회원은 이름만 고칠 수 있다 (소속·역할·아이디는 못 고침. 소속은 관리자만 — member-team.sql)
 revoke all on public.profiles, public.login_logs from anon, authenticated;
 grant select on public.profiles, public.login_logs to authenticated;
-grant update (name, team) on public.profiles to authenticated;
+grant update (name) on public.profiles to authenticated;

@@ -36,6 +36,7 @@
     if (/no permission/i.test(m)) return '담당 부서와 관리자만 작성할 수 있습니다.';
     if (/admin only/i.test(m)) return '관리자만 할 수 있습니다.';
     if (/use account page/i.test(m)) return '본인 비밀번호는 [내 정보]에서 바꿔 주세요.';
+    if (/invalid team/i.test(m)) return '목록에 있는 소속만 고를 수 있습니다.';
     if (/member not found/i.test(m)) return '회원을 찾을 수 없습니다.';
     if (/cannot change own role/i.test(m)) return '본인 권한은 바꿀 수 없습니다.';
     if (/last admin/i.test(m)) return '마지막 관리자는 해제할 수 없습니다.';
@@ -131,6 +132,12 @@
     if (error) throw new Error(explain(error));
   }
 
+  // 관리자: 회원의 소속 변경 (회원 본인은 바꿀 수 없음. supabase/member-team.sql)
+  async function adminSetTeam(targetId, team) {
+    const { error } = await callRpc('admin_set_team', { target: targetId, new_team: team });
+    if (error) throw new Error(explain(error));
+  }
+
   // 읽기 쉬운 임시 비밀번호 (헷갈리는 글자 0·O·1·l·I 제외)
   function makeTempPassword() {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -175,6 +182,6 @@
 
   window.AXAuth = {
     client, TEAMS, ID_DOMAIN, normalizeId, idToEmail, explain, getSession, getProfile,
-    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, adminSetRole, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
+    signIn, validateNew, adminCreateUser, changePassword, adminResetPassword, adminSetRole, adminSetTeam, makeTempPassword, signOut, requireLogin, safeNext, fmt, callRpc,
   };
 })();

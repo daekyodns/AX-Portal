@@ -27,7 +27,7 @@
     <div class="page-head">
       <div>
         <h1>내 정보</h1>
-        <p>내 정보와 비밀번호를 직접 바꿀 수 있습니다.</p>
+        <p>이름과 비밀번호를 직접 바꿀 수 있습니다.</p>
       </div>
     </div>
     <div class="alert warn" id="must-alert" role="alert">관리자가 비밀번호를 초기화했습니다. 관리자에게 받은 임시 비밀번호를 [현재 비밀번호]에 넣고, 새 비밀번호로 바꿔야 포털을 쓸 수 있습니다.</div>
@@ -48,7 +48,8 @@
           </div>
           <div class="field">
             <label for="team">소속</label>
-            <select class="select" id="team"></select>
+            <input class="input" id="team" readonly />
+            <div class="hint">소속은 관리자만 바꿀 수 있습니다. 다르면 관리자(전략팀)에게 요청해 주세요.</div>
           </div>
           <button class="btn btn-primary" id="info-submit" type="submit">정보 저장</button>
         </form>
@@ -93,10 +94,7 @@
       me = p;
       $('#login-id').value = p.login_id; $('#pw-username').value = p.login_id;
       $('#name').value = p.name;
-      const sel = $('#team'); sel.innerHTML = '';
-      const teams = AXAuth.TEAMS.includes(p.team) || !p.team ? AXAuth.TEAMS : [p.team, ...AXAuth.TEAMS];
-      teams.forEach((t) => sel.append(new Option(t, t)));
-      sel.value = p.team;
+      $('#team').value = p.team || '소속 미지정';
       $('#created').textContent = AXAuth.fmt(p.created_at);
       $('#last-login').textContent = AXAuth.fmt(p.last_login_at);
       $('#pw-changed').textContent = p.password_changed_at ? AXAuth.fmt(p.password_changed_at) : '변경한 적 없음';
@@ -117,10 +115,10 @@
 
     $('#info-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = $('#name').value.trim(), team = $('#team').value;
+      const name = $('#name').value.trim();
       if (!name) return show($('#info-alert'), '이름을 입력해 주세요.');
       $('#info-submit').disabled = true;
-      const { error } = await AXAuth.client.from('profiles').update({ name, team }).eq('id', me.id);
+      const { error } = await AXAuth.client.from('profiles').update({ name }).eq('id', me.id);
       $('#info-submit').disabled = false;
       if (error) return show($('#info-alert'), AXAuth.explain(error));
       fill(await AXAuth.getProfile());

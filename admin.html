@@ -93,6 +93,13 @@
         <button class="btn btn-ghost btn-sm" id="role-btn" type="button"></button>
         <span class="muted" id="role-note" style="font-size:13px"></span>
       </div>
+      <div class="alert" id="team-alert" role="alert"></div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--slate-100)">
+        <label for="m-team" style="font-size:13px;font-weight:600;color:var(--slate-700)">소속</label>
+        <select class="select" id="m-team" style="width:auto;min-width:220px"></select>
+        <button class="btn btn-ghost btn-sm" id="team-btn" type="button" disabled>소속 변경</button>
+        <span class="muted" id="team-note" style="font-size:13px"></span>
+      </div>
       <div class="alert" id="reset-alert" role="alert"></div>
       <form class="form-row" id="reset-form" novalidate autocomplete="off" style="grid-template-columns: minmax(0, 320px) auto auto 1fr">
         <div class="field">
@@ -231,8 +238,9 @@
       $('#manage').hidden = !m;
       disarmReset();
       if (!m) return;
-      if (m.id !== lastManaged) { $('#reset-alert').className = 'alert'; $('#role-alert').className = 'alert'; $('#r-pw').value = ''; lastManaged = m.id; }
+      if (m.id !== lastManaged) { $('#reset-alert').className = 'alert'; $('#role-alert').className = 'alert'; $('#team-alert').className = 'alert'; $('#r-pw').value = ''; lastManaged = m.id; }
       renderRole(m);
+      renderTeam(m);
       $('#manage-title').textContent = `${m.name || m.login_id}(${m.login_id}) 님 관리`;
       const isMe = m.id === me.id;
       $('#r-pw').disabled = isMe; $('#r-gen').disabled = isMe; $('#r-submit').disabled = isMe;
@@ -255,6 +263,16 @@
         : (m.role === 'admin'
           ? '관리자는 모든 회원 정보·로그인 기록을 보고, 계정 만들기·비밀번호 초기화·안내 팝업 관리를 할 수 있습니다.'
           : '관리자로 지정하면 이 관리자 페이지를 똑같이 쓸 수 있습니다.') + changed;
+    }
+
+    // 소속: 관리자만 바꿀 수 있고, 소속에 따라 작성할 수 있는 칸이 정해집니다.
+    function renderTeam(m) {
+      const sel = $('#m-team'); sel.replaceChildren();
+      if (!AXAuth.TEAMS.includes(m.team)) sel.append(new Option(m.team ? `${m.team} (목록에 없는 소속)` : '소속 미지정', m.team || ''));
+      AXAuth.TEAMS.forEach((t) => sel.append(new Option(t, t)));
+      sel.value = m.team || '';
+      $('#team-btn').disabled = true;
+      $('#team-note').textContent = '소속에 따라 작성할 수 있는 칸이 정해집니다.' + (m.team_changed_at ? ` · 마지막 변경: ${fmt(m.team_changed_at)}` : '');
     }
 
     function renderLogs() {
@@ -305,6 +323,26 @@
     $('#q').addEventListener('input', renderMembers);
     $('#f-team').addEventListener('change', renderMembers);
     $('#csv').addEventListener('click', downloadCsv);
+    $('#m-team').addEventListener('change', () => {
+      const m = members.find((x) => x.id === selected);
+      $('#team-btn').disabled = !m || $('#m-team').value === (m.team || '');
+    });
+    $('#team-btn').addEventListener('click', async () => {
+      const m = members.find((x) => x.id === selected);
+      const team = $('#m-team').value, box = $('#team-alert');
+      if (!m || !team || team === m.team) return;
+      $('#team-btn').disabled = true; $('#m-team').disabled = true;
+      try {
+        await AXAuth.adminSetTeam(m.id, team);
+        box.textContent = `'${m.login_id}' 님의 소속을 '${team}'(으)로 바꿨습니다.`; box.className = 'alert show ok';
+        await load();
+      } catch (err) {
+        box.textContent = err.message; box.className = 'alert show error';
+        $('#team-btn').disabled = false;
+      } finally {
+        $('#m-team').disabled = false;
+      }
+    });
     // 실수 방지: 5초 안에 한 번 더 눌러야 바뀝니다
     $('#role-btn').addEventListener('click', async () => {
       const m = members.find((x) => x.id === selected);
