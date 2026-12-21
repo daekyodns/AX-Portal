@@ -22,7 +22,7 @@ button, input, select { font: inherit; }
 .topbar { position: sticky; top: 0; z-index: 10; background: rgba(255,255,255,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--slate-200); }
 .topbar-inner { max-width: 1200px; margin: 0 auto; height: 64px; padding: 0 20px; display: flex; align-items: center; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
-.brand img { height: 36px; width: auto; }
+.brand img { height: 24px; width: auto; }
 .brand .divider { width: 1px; height: 26px; background: var(--slate-200); }
 .brand .label { font-size: 13px; font-weight: 700; letter-spacing: .08em; color: var(--navy-700); }
 .topbar .spacer { flex: 1; }
