@@ -74,6 +74,8 @@
    *    - icon      : lucide 아이콘 이름 (https://lucide.dev/icons, PascalCase)
    *    - category  : 위 CATEGORIES 의 id
    *    - status    : 'live'(운영 중) | 'beta'(베타) | 'maintenance'(점검 중)
+   *    - updatedAt : 화면(기능)을 마지막으로 고친 날. 카드에는 이 날짜와 자료가 마지막으로 저장된 시각 중 더 최근 것이 표시됩니다.
+   *    - docKind   : 저장된 자료의 종류 (meeting_docs.kind). 적어 두면 저장할 때마다 업데이트 날짜가 자동으로 바뀝니다.
    *    - actionUrl : 실제 워크플로우/외부 링크. 비워두면 '연동 준비 중'으로 안내됩니다.
    * ============================================================ */
   const AUTOMATION_SERVICES = [
@@ -85,7 +87,8 @@
       description: '부서별 주간 실적 및 주요 현안 자료를 자동 취합하고, 회의록 초안 및 핵심 요약본을 생성합니다.',
       tags: ['자료취합', '자동요약', '회의록'],
       status: 'live',
-      updatedAt: '2026-12-14',
+      updatedAt: '2026-12-21',
+      docKind: 'hq',
       owner: '경영전략팀',
       buttonLabel: '자동화 실행하기',
       actionUrl: './weekly-meeting.html',
@@ -99,7 +102,8 @@
       description: '골프레저·전략사업·경영서비스실·위더그린 부문별 주요 추진업무를 그룹 보고 양식으로 취합하고, 한 장의 주간 경영정보로 출력합니다.',
       tags: ['그룹보고', '자료취합', '주간보고'],
       status: 'live',
-      updatedAt: '2026-12-16',
+      updatedAt: '2026-12-21',
+      docKind: 'group',
       owner: '전략팀',
       buttonLabel: '자동화 실행하기',
       actionUrl: './group-report.html',
@@ -113,7 +117,8 @@
       description: '매월 전사경영회의 자료(Agenda·전월 Review·실적 보고·사업부별 보고·총평)를 부서별로 나눠 작성하고, 한 벌의 회의 자료로 모아 인쇄·PDF·PPT로 내려받습니다.',
       tags: ['경영회의', '월간보고', 'PPT'],
       status: 'live',
-      updatedAt: '2026-12-16',
+      updatedAt: '2026-12-18',
+      docKind: 'monthly',
       owner: '전략팀',
       buttonLabel: '자동화 실행하기',
       actionUrl: './monthly-meeting.html',
@@ -127,7 +132,8 @@
       description: '사업장별 운영 현황, 예약률, 이슈 사항을 표준 양식으로 통합 정리하여 주간 회의용 리포트를 생성합니다.',
       tags: ['운영현황', '이슈트래킹', '주간보고'],
       status: 'live',
-      updatedAt: '2026-12-12',
+      updatedAt: '2026-12-18',
+      docKind: 'golf',
       owner: '골프사업부',
       buttonLabel: '자동화 실행하기',
       actionUrl: './golf-meeting.html',
@@ -141,7 +147,8 @@
       description: '청평·이천 골프장의 주간 매출리포트(입장·식음·상품·대여수입)를 작성하면 골프장 통합본과 KPI 대시보드가 자동으로 만들어집니다. 엑셀 파일을 그대로 불러올 수 있습니다.',
       tags: ['매출집계', 'KPI대시보드', '자동통합'],
       status: 'live',
-      updatedAt: '2026-12-16',
+      updatedAt: '2026-12-21',
+      docKind: 'sales',
       owner: '골프사업부',
       buttonLabel: '자동화 실행하기',
       actionUrl: './sales-report.html',
@@ -169,10 +176,28 @@
 
   const catById = (id) => CATEGORIES.find((c) => c.id === id) || {};
 
+  // '2026-12-21' 처럼 날짜만 있으면 한국 시각 0시로 읽습니다 (그대로 읽으면 오전 9시가 됩니다).
+  const toDate = (v) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00` : v);
+
+  // 서비스별로 자료가 마지막으로 저장된 시각 { hq: '2026-...', ... }. 못 가져온 종류는 빠집니다.
+  async function fetchLastSaved() {
+    const kinds = AUTOMATION_SERVICES.map((s) => s.docKind).filter(Boolean);
+    const rows = await Promise.all(kinds.map(async (kind) => {
+      try {
+        const { data, error } = await window.AXAuth.client.from('meeting_docs').select('updated_at')
+          .eq('kind', kind).order('updated_at', { ascending: false }).limit(1);
+        return !error && data?.[0] ? [kind, data[0].updated_at] : null;
+      } catch (_) { return null; }
+    }));
+    return Object.fromEntries(rows.filter(Boolean));
+  }
+
   function formatDate(iso) {
-    const d = new Date(iso);
+    const d = toDate(iso);
     if (isNaN(d)) return iso;
-    const diff = Math.floor((Date.now() - d.getTime()) / 86400000);
+    // 시각이 아니라 달력 날짜로 비교합니다 (어제 밤 저장 → 오늘 아침에는 '어제').
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((day(new Date()) - day(d)) / 86400000);
     if (diff <= 0) return '오늘 업데이트';
     if (diff === 1) return '어제 업데이트';
     if (diff < 7) return `${diff}일 전 업데이트`;
@@ -615,6 +640,28 @@
     const [proposing, setProposing] = useState(false);
     const [toast, setToast] = useState('');
     const searchRef = useRef(null);
+    const [lastSaved, setLastSaved] = useState({});
+
+    // 업데이트 날짜: 처음 열 때와, 다른 화면에 갔다가 돌아올 때 다시 확인합니다.
+    useEffect(() => {
+      let alive = true;
+      const load = () => fetchLastSaved().then((m) => { if (alive) setLastSaved((prev) => ({ ...prev, ...m })); });
+      const onShow = () => { if (document.visibilityState === 'visible') load(); };
+      const onPageShow = (e) => { if (e.persisted) load(); };
+      load();
+      document.addEventListener('visibilitychange', onShow);
+      window.addEventListener('pageshow', onPageShow);
+      return () => {
+        alive = false;
+        document.removeEventListener('visibilitychange', onShow);
+        window.removeEventListener('pageshow', onPageShow);
+      };
+    }, []);
+
+    const services = useMemo(() => AUTOMATION_SERVICES.map((s) => {
+      const saved = lastSaved[s.docKind];
+      return saved && toDate(saved) > toDate(s.updatedAt) ? { ...s, updatedAt: saved } : s;
+    }), [lastSaved]);
 
     // '/' 키로 검색창 포커스
     useEffect(() => {
@@ -636,11 +683,11 @@
 
     const searched = useMemo(() => {
       const q = query.trim().toLowerCase().replace(/^#/, '');
-      if (!q) return AUTOMATION_SERVICES;
-      return AUTOMATION_SERVICES.filter((s) =>
+      if (!q) return services;
+      return services.filter((s) =>
         [s.title, s.description, catById(s.category).label, ...s.tags].join(' ').toLowerCase().includes(q)
       );
-    }, [query]);
+    }, [query, services]);
 
     const counts = useMemo(() => {
       const c = { all: searched.length };
