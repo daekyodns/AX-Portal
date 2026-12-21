@@ -18,7 +18,7 @@ returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_admin() then raise exception 'admin only'; end if;
   if new_team is null or new_team <> all (array[
-    '전략팀', '개발기획팀', 'FM사업부', 'PM사업부', '식음사업부', '경영지원팀',
+    '전략팀', '개발기획팀', 'FM사업부', 'PM사업부', '식음사업부', '경영지원팀', '경영지원실',
     '마이다스밸리 청평 G.C', '마이다스레이크 이천 G&R'
   ]) then raise exception 'invalid team'; end if;
 
