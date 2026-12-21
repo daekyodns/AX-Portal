@@ -346,16 +346,18 @@
     );
   }
 
-  /* 대시보드: 골프장 합계 4개 항목 */
+  /* 대시보드: 맨 왼쪽 총합계(4개 항목의 합) + 골프장 합계 4개 항목 */
+  const DASH = [{ id: 'total', dash: '총합계' }, ...ITEMS];
   function Dashboard({ rows, info, wide, settings }) {
     return (
-      <div className={`grid gap-3 ${wide ? 'grid-cols-4' : 'grid-cols-2 lg:grid-cols-4'}`}>
-        {ITEMS.map((it) => {
+      <div className={`grid gap-3 ${wide ? 'grid-cols-5' : 'grid-cols-2 lg:grid-cols-5'}`}>
+        {DASH.map((it) => {
           const r = rows.find((x) => x.id === it.id);
+          const isTotal = it.id === 'total';
           const ach = r.E, up = isNum(r.H) && r.H >= 0;
           return (
-            <div key={it.id} className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold text-slate-500">{settings?.labels?.[it.id] || it.dash}</p>
+            <div key={it.id} className={`rounded-xl border ${wide ? 'p-3' : 'p-4'} ${isTotal ? `border-navy-600 bg-navy-50 ${wide ? '' : 'col-span-2 lg:col-span-1'}` : 'border-slate-200 bg-white'}`}>
+              <p className={`text-xs ${isTotal ? 'font-bold text-navy-800' : 'font-semibold text-slate-500'}`}>{settings?.labels?.[it.id] || it.dash}</p>
               <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{int(r.D) || '—'}<span className="ml-1 text-xs font-medium text-slate-400">천원</span></p>
               <p className="text-[11px] text-slate-400">{info.label} 누적 ({info.mo})</p>
               <div className="mt-3 flex items-center justify-between text-xs">
