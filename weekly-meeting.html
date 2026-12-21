@@ -156,9 +156,12 @@
   const fmtDT = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const who = (u) => (u ? (u.team ? `${u.name}(${u.team})` : u.name) : '알 수 없음');
 
+  /** 추진업무가 하나도 없는 구분은 보기 화면·인쇄·다음 주 양식에서 뺍니다. (작성 화면에는 작성·삭제 버튼과 함께 보입니다) */
+  const filledSections = (d) => d.sections.filter((s) => s.tasks.length > 0);
+
   function makeTeamWeek(weekKey, teamId, fromDoc) {
-    const src = fromDoc
-      ? fromDoc.sections.map((s) => ({ name: s.name, tasks: s.tasks.map((t) => t.name) }))
+    const src = fromDoc && filledSections(fromDoc).length
+      ? filledSections(fromDoc).map((s) => ({ name: s.name, tasks: s.tasks.map((t) => t.name) }))
       : teamById(teamId).sections;
     return {
       weekKey, teamId,
@@ -259,7 +262,7 @@
   }
 
   /* ---------------- 수정 이력 패널 ---------------- */
-  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', copy: '지난주 불러오기', import: '기존 파일 반영', file: '첨부 파일' };
+  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', deleteSection: '구분 삭제', copy: '지난주 불러오기', import: '기존 파일 반영', file: '첨부 파일' };
   const FIELD_LABEL = { name: '추진업무', content: '세부내용', note: '비고', images: '이미지', files: '첨부 파일' };
   const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
 
@@ -437,6 +440,31 @@
     );
   }
 
+  /** 추진업무가 없는 구분 (작성 화면 전용): 바로 작성하거나 구분째 삭제 */
+  function EmptySectionRow({ section, onAdd, onDelete }) {
+    const [confirmDel, setConfirmDel] = useState(false);
+    return (
+      <tr className="no-print">
+        <td className="border border-slate-300 bg-slate-100 px-2 py-3 text-center font-bold text-slate-800">{section.name}</td>
+        <td colSpan={3} className="border border-slate-300 px-3 py-2 text-sm">
+          {confirmDel ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-700">
+              '{section.name}' 구분을 삭제할까요?
+              <Btn variant="danger" className="ml-auto !py-1" onClick={() => { setConfirmDel(false); onDelete(); }}>삭제</Btn>
+              <Btn className="!py-1" onClick={() => setConfirmDel(false)}>취소</Btn>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-slate-400">추진업무가 없습니다.</span>
+              <Btn className="ml-auto !py-1" onClick={onAdd}><Icon name="Pencil" className="h-3.5 w-3.5" /> 작성</Btn>
+              <Btn className="!py-1" onClick={() => setConfirmDel(true)}><Icon name="Trash2" className="h-3.5 w-3.5" /> 삭제</Btn>
+            </div>
+          )}
+        </td>
+      </tr>
+    );
+  }
+
   function WeekSheet({ doc, readOnly, compact, editingId, setEditingId, actions }) {
     const [newSection, setNewSection] = useState(null);
     return (
@@ -451,11 +479,9 @@
             </tr>
           </thead>
           <tbody>
-            {doc.sections.map((s) => (
+            {(readOnly ? filledSections(doc) : doc.sections).map((s) => (
               <React.Fragment key={s.id}>
-                {s.tasks.length === 0 && (
-                  <tr><td className="border border-slate-300 bg-slate-100 px-2 py-3 text-center font-bold">{s.name}</td><td colSpan={3} className="border border-slate-300 px-3 py-3 text-sm text-slate-400">추진업무가 없습니다.</td></tr>
-                )}
+                {s.tasks.length === 0 && <EmptySectionRow section={s} onAdd={() => actions.addTask(s)} onDelete={() => actions.deleteSection(s)} />}
                 {s.tasks.map((t, i) => (
                   <TaskRow key={t.id} section={s} task={t} first={i === 0} rowSpan={s.tasks.length + (readOnly ? 0 : 1)}
                     readOnly={readOnly} editing={editingId === t.id} noteEditing={!readOnly && editingId === `note:${t.id}`}
@@ -679,7 +705,7 @@
   function printReport(team, doc, weekKey) {
     const info = weekInfo(weekKey);
     const units = [];
-    if (teamSummary(doc).written) doc.sections.forEach((s) => (s.tasks.length ? s.tasks.forEach((t) => units.push({ s, t })) : units.push({ s, t: null })));
+    if (teamSummary(doc).written) filledSections(doc).forEach((s) => s.tasks.forEach((t) => units.push({ s, t })));
     const count = (t) => (t ? (t.content || '').split('\n').filter((l) => l.trim()).length + (t.images?.length ? 1 : 0) : 0);
     return {
       key: team.id, name: `${team.name} · ${info.full}`, units,
@@ -710,7 +736,6 @@
                 let span = 0;
                 if (i === 0 || units[pieces[i - 1].u].s !== s) { span = 1; while (i + span < pieces.length && units[pieces[i + span].u].s === s) span++; }
                 const sec = span > 0 && <td rowSpan={span} className="border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800">{s.name}</td>;
-                if (!t) return <tr key={i} data-unit={p.u}>{sec}<td colSpan={3} className="border border-slate-300 px-3 py-3 text-sm text-slate-400">추진업무가 없습니다.</td></tr>;
                 return (
                   <tr key={i} data-unit={p.u} className="align-top">
                     {sec}
@@ -900,6 +925,12 @@
       addSection: (name) => commit((n) => {
         n.sections.push({ id: uid(), name, tasks: [{ id: uid(), name: '추진업무', content: '', note: '', updatedBy: null, updatedAt: null }] });
       }, { action: 'addSection', target: name, changes: [] }),
+      deleteSection: async (s) => {
+        const ok = await commit((n) => {
+          n.sections = n.sections.filter((x) => x.id !== s.id || x.tasks.length > 0); // 빈 구분만 삭제
+        }, { action: 'deleteSection', target: s.name, changes: [] });
+        if (ok) setToast(`'${s.name}' 구분을 삭제했습니다.`);
+      },
       renameTask: async (s, t, name) => {
         const ok = await commit((n) => {
           const tt = n.sections.find((x) => x.id === s.id).tasks.find((x) => x.id === t.id);
@@ -911,11 +942,11 @@
     };
 
     const copyPrev = async () => {
-      if (!prevDoc) return;
+      if (!prevDoc || !filledSections(prevDoc).length) return;
       const ok = await commit((n) => {
         const fresh = makeTeamWeek(weekKey, teamId, prevDoc);
         fresh.sections.forEach((s, si) => s.tasks.forEach((t, ti) => {
-          const src = prevDoc.sections[si].tasks[ti];
+          const src = filledSections(prevDoc)[si].tasks[ti];
           t.content = src.content; t.note = src.note; t.images = src.images || []; t.updatedBy = by(); t.updatedAt = new Date().toISOString();
         }));
         n.sections = fresh.sections;
