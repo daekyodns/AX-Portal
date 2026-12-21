@@ -34,6 +34,7 @@
   <script src="./assets/auth.js"></script>
   <script src="./assets/meeting-store.js"></script>
   <script src="./assets/print-preview.js"></script>
+  <script src="./assets/full-view.js"></script>
   <script src="./assets/meeting-images.js"></script>
   <script src="./assets/meeting-files.js"></script>
 
@@ -663,6 +664,7 @@
 
   /* ---------------- App ---------------- */
   function App({ user }) {
+    const full = AXFullView.use(); // 전체화면 보기 (assets/full-view.js)
     const todayKey = toKey(mondayOf(new Date()));
     const init = weekInfo(todayKey);
     const [year, setYear] = useState(init.y);
@@ -866,7 +868,7 @@
 
     return (
       <div className="min-h-screen">
-        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+        <header className={`no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur ${full.on ? 'hidden' : ''}`}>
           <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
             <a href="./index.html" className="flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="AX Portal로 돌아가기">
               <Icon name="ArrowLeft" className="h-4 w-4" />
@@ -886,8 +888,8 @@
           </div>
         </header>
 
-        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:px-8">
-          <aside className="lg:sticky lg:top-24 lg:h-fit lg:w-64 lg:shrink-0">
+        <div className={`mx-auto flex flex-col gap-6 px-4 sm:px-6 lg:flex-row ${full.on ? 'py-4' : 'max-w-7xl py-6 lg:px-8'}`}>
+          <aside className={`lg:sticky lg:top-24 lg:h-fit lg:w-64 lg:shrink-0 ${full.on ? 'hidden' : ''}`}>
             <PeriodNav year={year} month={month} weekKey={weekKey} yearDocs={yearDocs} todayKey={todayKey}
               onYear={goYear} onMonth={goMonth} onWeek={(k) => { setWeekKey(k); setView('week'); }} />
             <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800 ring-1 ring-emerald-100">
@@ -898,14 +900,15 @@
             </div>
           </aside>
 
-          <main className="min-w-0 flex-1">
-            <div className="mb-3 inline-flex rounded-xl bg-slate-100 p-1">
+          <main className="min-w-0 flex-1" style={full.mainStyle}>
+            <div className="mb-3 inline-flex flex-wrap items-center rounded-xl bg-slate-100 p-1">
               {[['week', '주간 작성', 'Pencil'], ['month', '월간 모아보기', 'CalendarDays'], ['year', '연간 현황', 'LayoutGrid']].map(([id, label, ic]) => (
                 <button key={id} onClick={() => setView(id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${view === id ? 'bg-white text-navy-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
                   <Icon name={ic} className="h-4 w-4" /> {label}
                 </button>
               ))}
+              <AXFullView.Tab full={full} />
             </div>
 
             {view !== 'year' && <UnitTabs units={units} unitId={unitId} setUnitId={setUnitId} docs={docs} myUnitId={user.unitId} />}
