@@ -262,8 +262,8 @@
   }
 
   /* ---------------- 수정 이력 패널 ---------------- */
-  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', deleteSection: '구분 삭제', copy: '지난주 불러오기', import: '기존 파일 반영', file: '첨부 파일' };
-  const FIELD_LABEL = { name: '추진업무', content: '세부내용', note: '비고', images: '이미지', files: '첨부 파일' };
+  const ACTION_LABEL = { edit: '수정', add: '행 추가', delete: '행 삭제', addSection: '구분 추가', deleteSection: '구분 삭제', renameSection: '구분 이름 변경', copy: '지난주 불러오기', import: '기존 파일 반영', file: '첨부 파일' };
+  const FIELD_LABEL = { section: '구분', name: '추진업무', content: '세부내용', note: '비고', images: '이미지', files: '첨부 파일' };
   const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
 
 
@@ -332,8 +332,27 @@
     );
   }
 
+  /* 이름 칸: 클릭하면 바로 수정 (Enter 저장 · Esc 취소 · 바깥 클릭 시 저장). onSave 가 없으면 글자만 보입니다. */
+  function InlineName({ value, onSave, title = '클릭하여 구분 이름 수정' }) {
+    const [draft, setDraft] = useState(null);
+    const finish = () => { if (draft === null) return; const v = draft.trim(); setDraft(null); if (v && v !== value) onSave(v); };
+    if (!onSave) return <span className="break-keep">{value}</span>;
+    if (draft !== null) return (
+      <input autoFocus value={draft} maxLength={60} onChange={(e) => setDraft(e.target.value)} onBlur={finish} aria-label="구분 이름"
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); finish(); } if (e.key === 'Escape') setDraft(null); }}
+        className="w-full min-w-[4rem] rounded border border-navy-500 bg-white px-1.5 py-1 text-center text-sm font-bold text-slate-900 ring-2 ring-navy-100 focus:outline-none" />
+    );
+    return (
+      <button onClick={() => setDraft(value)} title={title}
+        className="group/lbl inline-flex max-w-full items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-white hover:text-navy-700">
+        <span className="break-keep">{value}</span>
+        <Icon name="Pencil" className="no-print h-3 w-3 shrink-0 opacity-40 group-hover/lbl:opacity-100" />
+      </button>
+    );
+  }
+
   /* ---------------- 주간 표 (PPT 양식) ---------------- */
-  function TaskRow({ section, task, first, rowSpan, readOnly, editing, noteEditing, onEdit, onEditNote, onCancel, onSave, onDelete, onHistory, onRename }) {
+  function TaskRow({ section, task, first, rowSpan, readOnly, editing, noteEditing, onEdit, onEditNote, onCancel, onSave, onDelete, onHistory, onRename, onRenameSection }) {
     const [draft, setDraft] = useState({ name: task.name, content: task.content, note: task.note, images: task.images || [] });
     const contentRef = useRef(null);
     const cancelEdit = () => { MeetingImages.discard(draft.images.filter((i) => i.fresh).map((i) => i.path)); onCancel(); };
@@ -352,7 +371,7 @@
     return (
       <tr className={`align-top ${editing ? 'bg-amber-50/40' : 'group hover:bg-slate-50/70'}`}>
         {first && (
-          <td rowSpan={rowSpan} className="border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800">{section.name}</td>
+          <td rowSpan={rowSpan} className="border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800"><InlineName value={section.name} onSave={readOnly ? null : onRenameSection} /></td>
         )}
         <td className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800">
           {editing ? (
@@ -441,11 +460,11 @@
   }
 
   /** 추진업무가 없는 구분 (작성 화면 전용): 바로 작성하거나 구분째 삭제 */
-  function EmptySectionRow({ section, onAdd, onDelete }) {
+  function EmptySectionRow({ section, onAdd, onDelete, onRename }) {
     const [confirmDel, setConfirmDel] = useState(false);
     return (
       <tr className="no-print">
-        <td className="border border-slate-300 bg-slate-100 px-2 py-3 text-center font-bold text-slate-800">{section.name}</td>
+        <td className="border border-slate-300 bg-slate-100 px-2 py-3 text-center font-bold text-slate-800"><InlineName value={section.name} onSave={onRename} /></td>
         <td colSpan={3} className="border border-slate-300 px-3 py-2 text-sm">
           {confirmDel ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-700">
@@ -481,14 +500,14 @@
           <tbody>
             {(readOnly ? filledSections(doc) : doc.sections).map((s) => (
               <React.Fragment key={s.id}>
-                {s.tasks.length === 0 && <EmptySectionRow section={s} onAdd={() => actions.addTask(s)} onDelete={() => actions.deleteSection(s)} />}
+                {s.tasks.length === 0 && <EmptySectionRow section={s} onAdd={() => actions.addTask(s)} onDelete={() => actions.deleteSection(s)} onRename={(name) => actions.renameSection(s, name)} />}
                 {s.tasks.map((t, i) => (
                   <TaskRow key={t.id} section={s} task={t} first={i === 0} rowSpan={s.tasks.length + (readOnly ? 0 : 1)}
                     readOnly={readOnly} editing={editingId === t.id} noteEditing={!readOnly && editingId === `note:${t.id}`}
                     onEdit={() => setEditingId(t.id)} onEditNote={() => setEditingId(`note:${t.id}`)} onCancel={() => setEditingId(null)}
                     onSave={(d) => actions.saveTask(s, t, d)} onDelete={() => actions.deleteTask(s, t)}
                     onHistory={() => actions.openHistory(t.id)}
-                    onRename={(name) => actions.renameTask(s, t, name)} />
+                    onRename={(name) => actions.renameTask(s, t, name)} onRenameSection={(name) => actions.renameSection(s, name)} />
                 ))}
                 {!readOnly && s.tasks.length > 0 && (
                   <tr className="no-print">
@@ -925,6 +944,11 @@
       addSection: (name) => commit((n) => {
         n.sections.push({ id: uid(), name, tasks: [{ id: uid(), name: '추진업무', content: '', note: '', updatedBy: null, updatedAt: null }] });
       }, { action: 'addSection', target: name, changes: [] }),
+      renameSection: async (s, name) => {
+        const ok = await commit((n) => { n.sections.find((x) => x.id === s.id).name = name; },
+          { action: 'renameSection', target: name, changes: [{ field: 'section', before: s.name, after: name }] });
+        if (ok) setToast(`구분 이름을 '${name}'(으)로 바꿨습니다. 다음 주부터도 이 이름으로 시작합니다.`);
+      },
       deleteSection: async (s) => {
         const ok = await commit((n) => {
           n.sections = n.sections.filter((x) => x.id !== s.id || x.tasks.length > 0); // 빈 구분만 삭제

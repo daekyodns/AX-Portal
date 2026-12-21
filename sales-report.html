@@ -105,6 +105,13 @@
   ];
   const DEFAULT_CLOSURE = '※ 청평 휴장 기간\n- 2019년 : 2019.12.23~2020.02.07\n- 2020년 : 2020.12.14~2021.01.21\n- 2021년 : 2021.12.20~2022.01.20\n- 2022년 : 2022.12.13~2023.02.06\n- 2023년 : 2023.12.16~2024.03.03\n- 2024년 : 2024.12.16~2025.02.20\n- 2025년 : 2025.12.14~2026.02.20';
 
+  /* 화면에서 바꾼 구분 이름 — 계산식은 그대로이고 보이는 이름만 바뀝니다. 비우면 기본 이름으로 돌아갑니다.
+   *  - 골프장 리포트의 줄 이름: 그 주 리포트의 doc.labels (새 주차는 지난 리포트의 이름을 이어받음)
+   *  - 통합본·월별 목표의 이름: settings.labels (모든 주차 공통) */
+  const rowLabel = (doc, row) => doc?.labels?.[row.id] || row.label;
+  const SUM_NAMES = { sum: '골프장 합계', valley: '청평', lake: '이천', adm: '입장수입', fnb: '판매수입(식음)', goods: '판매수입(상품)', rent: '대여수입', total: '합계' };
+  const sumName = (settings, id) => settings?.labels?.[id] || SUM_NAMES[id];
+
   const Storage = MeetingStore('sales');
   const targetKey = (y) => `${y}-00-00`;    // 월별 목표 (연도별 한 건)
   const SETTINGS = ['0000-00-00', 'settings']; // 휴장 기간 안내 등
@@ -175,10 +182,10 @@
   }
   const docWritten = (doc) => !!doc && INPUT_ROWS.some((r) => COLS.some((c) => isNum(doc.values?.[r.id]?.[c])));
 
-  function makeDoc(weekKey, unitId) {
+  function makeDoc(weekKey, unitId, prev) {
     const i = weekInfo(weekKey);
     return {
-      weekKey, unitId, values: {}, notes: Object.fromEntries(ROWS.filter((r) => r.note).map((r) => [r.id, r.note])),
+      weekKey, unitId, values: {}, labels: { ...(prev?.labels || {}) }, notes: Object.fromEntries(ROWS.filter((r) => r.note).map((r) => [r.id, r.note])),
       refLabel: `${String(i.y - 1).slice(2)}년 ${i.m}월실적`, memoCur: '', memoPrev: '', images: [], history: [], createdAt: new Date().toISOString(),
     };
   }
@@ -221,8 +228,27 @@
     return <button {...p} className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${v} ${className}`} />;
   }
 
+  /* 이름 칸: 클릭하면 바로 수정 (Enter 저장 · Esc 취소 · 바깥 클릭 시 저장). onSave 가 없으면 글자만 보입니다. */
+  function InlineName({ value, onSave, title = '클릭하여 구분 이름 수정' }) {
+    const [draft, setDraft] = useState(null);
+    const finish = () => { if (draft === null) return; const v = draft.trim(); setDraft(null); if (v && v !== value) onSave(v); };
+    if (!onSave) return <span className="break-keep">{value}</span>;
+    if (draft !== null) return (
+      <input autoFocus value={draft} maxLength={60} onChange={(e) => setDraft(e.target.value)} onBlur={finish} aria-label="구분 이름"
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); finish(); } if (e.key === 'Escape') setDraft(null); }}
+        className="w-full min-w-[4rem] rounded border border-navy-500 bg-white px-1.5 py-1 text-center text-sm font-bold text-slate-900 ring-2 ring-navy-100 focus:outline-none" />
+    );
+    return (
+      <button onClick={() => setDraft(value)} title={title}
+        className="group/lbl inline-flex max-w-full items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-white hover:text-navy-700">
+        <span className="break-keep">{value}</span>
+        <Icon name="Pencil" className="no-print h-3 w-3 shrink-0 opacity-40 group-hover/lbl:opacity-100" />
+      </button>
+    );
+  }
+
   /* ---------------- 수정 이력 ---------------- */
-  const ACTION_LABEL = { edit: '수정', import: '엑셀 불러오기', file: '첨부 파일', copy: '지난주 불러오기', target: '목표 수정', settings: '안내 수정' };
+  const ACTION_LABEL = { edit: '수정', import: '엑셀 불러오기', file: '첨부 파일', copy: '지난주 불러오기', target: '목표 수정', settings: '안내 수정', rename: '구분 이름 변경' };
   function diffLines(before = '', after = '') {
     const a = (before || '').split('\n'), b = (after || '').split('\n');
     const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
@@ -283,7 +309,8 @@
    * ============================================================ */
   const th = 'border border-slate-300 bg-slate-100 px-1.5 py-1 text-center font-bold text-slate-700';
   const td = 'border border-slate-300 px-1.5 py-1 text-right tabular-nums';
-  function CombinedTable({ name, rows, info, missing }) {
+  function CombinedTable({ id, rows, info, missing, settings, onRename }) {
+    const nameCell = (k) => <InlineName value={sumName(settings, k)} onSave={onRename ? (v) => onRename(k, v) : null} />;
     return (
       <div>
         <div className="mb-1 flex items-end justify-between">
@@ -294,7 +321,7 @@
           <colgroup><col className="w-[11%]" />{Array.from({ length: 12 }, (_, i) => <col key={i} />)}</colgroup>
           <tbody>
             <tr>
-              <td rowSpan={2} className="border border-slate-300 bg-navy-700 px-1.5 py-1 text-center text-[13px] font-bold text-white">{name}</td>
+              <td rowSpan={2} className="border border-slate-300 bg-navy-700 px-1.5 py-1 text-center text-[13px] font-bold text-white">{nameCell(id)}</td>
               <td colSpan={6} className="border border-slate-300 bg-navy-50 px-1.5 py-1 text-center font-bold text-navy-800">{info.label} 누적실적 ({info.mo})</td>
               <td colSpan={6} className="border border-slate-300 bg-navy-50 px-1.5 py-1 text-center font-bold text-navy-800">연간 누적실적 ({info.yr})</td>
             </tr>
@@ -305,7 +332,7 @@
             </tr>
             {rows.map((r) => (
               <tr key={r.id} className={r.strong ? 'bg-amber-50/70 font-bold' : ''}>
-                <td className={`${th} ${r.strong ? 'bg-amber-100/70' : 'bg-white'} whitespace-nowrap text-left`}>{r.label}</td>
+                <td className={`${th} ${r.strong ? 'bg-amber-100/70' : 'bg-white'} whitespace-nowrap text-left`}>{nameCell(r.id)}</td>
                 <td className={td}>{int(r.C)}</td><td className={td}>{int(r.D)}</td><td className={td}>{pct(r.E)}</td>
                 <td className={td}>{int(r.F)}</td><td className={`${td} ${neg(r.G)}`}>{int(r.G)}</td><td className={`${td} ${neg(r.H)}`}>{pct(r.H)}</td>
                 <td className={td}>{int(r.I)}</td><td className={td}>{int(r.J)}</td><td className={td}>{pct(r.K)}</td>
@@ -320,7 +347,7 @@
   }
 
   /* 대시보드: 골프장 합계 4개 항목 */
-  function Dashboard({ rows, info, wide }) {
+  function Dashboard({ rows, info, wide, settings }) {
     return (
       <div className={`grid gap-3 ${wide ? 'grid-cols-4' : 'grid-cols-2 lg:grid-cols-4'}`}>
         {ITEMS.map((it) => {
@@ -328,7 +355,7 @@
           const ach = r.E, up = isNum(r.H) && r.H >= 0;
           return (
             <div key={it.id} className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold text-slate-500">{it.dash}</p>
+              <p className="text-xs font-semibold text-slate-500">{settings?.labels?.[it.id] || it.dash}</p>
               <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{int(r.D) || '—'}<span className="ml-1 text-xs font-medium text-slate-400">천원</span></p>
               <p className="text-[11px] text-slate-400">{info.label} 누적 ({info.mo})</p>
               <div className="mt-3 flex items-center justify-between text-xs">
@@ -361,7 +388,7 @@
     return { info, blocks, total: combine(blocks), missing };
   }
 
-  function CombinedView({ weekKey, docs, targets, settings, onEditClosure, onOpenClub, canEdit }) {
+  function CombinedView({ weekKey, docs, targets, settings, onEditClosure, onOpenClub, canEdit, onRename }) {
     const { info, blocks, total, missing } = combinedData(weekKey, docs, targets);
     return (
       <div className="space-y-6">
@@ -372,16 +399,16 @@
             {missing.filter((c) => canEdit?.(c)).map((c) => <Btn key={c.id} className="!py-1" onClick={() => onOpenClub(c.id)}>{c.short} 작성하기</Btn>)}
           </div>
         )}
-        <Dashboard rows={total} info={info} />
-        <CombinedTable name="골프장 합계" rows={total} info={info} />
+        <Dashboard rows={total} info={info} settings={settings} />
+        <CombinedTable id="sum" rows={total} info={info} settings={settings} onRename={onRename} />
         <div>
-          <CombinedTable name="청평" rows={blocks[0]} info={info} missing={missing.includes(CLUBS[0]) && `${CLUBS[0].name} ${info.label} 리포트 미작성`} />
+          <CombinedTable id="valley" rows={blocks[0]} info={info} settings={settings} onRename={onRename} missing={missing.includes(CLUBS[0]) && `${CLUBS[0].name} ${info.label} 리포트 미작성`} />
           <div className="group mt-2 flex items-start gap-2">
             <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-slate-600">{settings?.closure ?? DEFAULT_CLOSURE}</p>
             {onEditClosure && <button onClick={onEditClosure} title="휴장 기간 안내 수정" className="rounded p-1 text-slate-400 hover:bg-navy-50 hover:text-navy-700 md:opacity-0 md:group-hover:opacity-100"><Icon name="Pencil" className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
-        <CombinedTable name="이천" rows={blocks[1]} info={info} missing={missing.includes(CLUBS[1]) && `${CLUBS[1].name} ${info.label} 리포트 미작성`} />
+        <CombinedTable id="lake" rows={blocks[1]} info={info} settings={settings} onRename={onRename} missing={missing.includes(CLUBS[1]) && `${CLUBS[1].name} ${info.label} 리포트 미작성`} />
       </div>
     );
   }
@@ -447,7 +474,12 @@
                 const bg = row.strong ? 'bg-amber-50/70 font-bold' : row.calc ? 'bg-slate-50' : '';
                 return (
                   <tr key={row.id} className={bg}>
-                    <td className={`${head} ${row.strong ? 'bg-amber-100/70' : 'bg-white'} whitespace-pre-line text-left`}>{row.label}</td>
+                    <td className={`${head} ${row.strong ? 'bg-amber-100/70' : 'bg-white'} whitespace-pre-line text-left`}>
+                      {editing
+                        ? <textarea rows={2} value={draft.labels[row.id] ?? ''} placeholder={row.label} aria-label={`구분 이름: ${row.label}`} onChange={(e) => setDraft((d) => ({ ...d, labels: { ...d.labels, [row.id]: e.target.value } }))}
+                            className="w-full resize-y rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px] font-bold leading-tight focus:outline-none focus:ring-2 focus:ring-navy-100" />
+                        : rowLabel(src, row)}
+                    </td>
                     <td className={cell}>{show(row, 'wk26')}</td><td className={cell}>{show(row, 'wk25')}</td>
                     <td className={`${cell} ${neg(D)}`}>{fmtDiff(row, D)}</td><td className={`${cell} ${neg(E)}`}>{pct(E)}</td>
                     <td className={cell}>{show(row, 'mo26')}</td><td className={cell}>{show(row, 'mo25')}</td>
@@ -544,7 +576,8 @@
   /* ============================================================
    * 월별 목표 (통합본 '연간 누적 목표' 계산용)
    * ============================================================ */
-  function TargetsView({ year, targets, canEdit, onSave, onHistory }) {
+  function TargetsView({ year, targets, canEdit, onSave, onHistory, settings, onRename }) {
+    const nameCell = (k) => <InlineName value={sumName(settings, k)} onSave={onRename ? (v) => onRename(k, v) : null} />;
     const [draft, setDraft] = useState(null);
     const start = () => setDraft(Object.fromEntries(CLUBS.map((c) => [c.id, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, Object.fromEntries(ITEMS.map((it) => [it.id, targets?.[c.id]?.months?.[i + 1]?.[it.id] ?? '']))]))])));
     const bad = draft && CLUBS.some((c) => Object.values(draft[c.id]).some((mo) => Object.values(mo).some((v) => isNaN(parseNum(v)))));
@@ -567,7 +600,7 @@
                     <tr><td className={th}>구분</td>{Array.from({ length: 12 }, (_, i) => <td key={i} className={th}>{i + 1}월</td>)}<td className={th}>연간</td></tr>
                     {ITEMS.map((it) => (
                       <tr key={it.id}>
-                        <td className={`${th} bg-white text-left`}>{it.label}</td>
+                        <td className={`${th} bg-white text-left`}>{nameCell(it.id)}</td>
                         {Array.from({ length: 12 }, (_, i) => (
                           <td key={i} className={td}>
                             {draft && canEdit(c)
@@ -581,7 +614,7 @@
                       </tr>
                     ))}
                     <tr className="bg-amber-50/70 font-bold">
-                      <td className={`${th} bg-amber-100/70 text-left`}>합계</td>
+                      <td className={`${th} bg-amber-100/70 text-left`}>{nameCell('total')}</td>
                       {Array.from({ length: 12 }, (_, i) => <td key={i} className={td}>{int(tot(i + 1))}</td>)}
                       <td className={td}>{int(Array.from({ length: 12 }, (_, i) => tot(i + 1)).reduce((s, v) => addN(s, v), null))}</td>
                     </tr>
@@ -647,7 +680,7 @@
   }
 
   /* ---------------- 월간 · 연간 보기 ---------------- */
-  function MonthView({ year, month, yearDocs, targets, onOpen }) {
+  function MonthView({ year, month, yearDocs, targets, settings, onOpen }) {
     return (
       <div className="space-y-5">
         {weeksOfMonth(year, month).map((w) => {
@@ -672,11 +705,11 @@
                   <table className="w-full border-collapse text-[12px]">
                     <tbody>
                       <tr><td className={th}>구분 (월 누적, 천원)</td><td className={th}>월 목표</td><td className={th}>실적</td><td className={th}>달성율</td><td className={th}>전년</td><td className={th}>증감률</td><td className={th}>연간 실적</td><td className={th}>연간 달성율</td></tr>
-                      {[['청평', blocks[0]], ['이천', blocks[1]], ['골프장 합계', total]].map(([name, rows]) => {
+                      {[['valley', blocks[0]], ['lake', blocks[1]], ['sum', total]].map(([id, rows]) => {
                         const r = rows[rows.length - 1];
                         return (
-                          <tr key={name} className={name === '골프장 합계' ? 'bg-amber-50/70 font-bold' : ''}>
-                            <td className={`${th} bg-white text-left`}>{name}</td>
+                          <tr key={id} className={id === 'sum' ? 'bg-amber-50/70 font-bold' : ''}>
+                            <td className={`${th} bg-white text-left`}>{sumName(settings, id)}</td>
                             <td className={td}>{int(r.C)}</td><td className={td}>{int(r.D)}</td><td className={td}>{pct(r.E)}</td>
                             <td className={td}>{int(r.F)}</td><td className={`${td} ${neg(r.H)}`}>{pct(r.H)}</td><td className={td}>{int(r.J)}</td><td className={td}>{pct(r.K)}</td>
                           </tr>
@@ -759,10 +792,10 @@
       key: 'combined', name: `${info.label} 실적 및 누적 실적`,
       head: printHead(`${info.label} 실적 및 누적 실적`, `${REPORT_TITLE} · 통합본`, info.period),
       sections: [
-        <Dashboard rows={total} info={info} wide />,
-        <CombinedTable name="골프장 합계" rows={total} info={info} missing={missing.length ? `${missing.map((c) => c.name).join(', ')} 리포트 미작성` : ''} />,
-        <div><CombinedTable name="청평" rows={blocks[0]} info={info} /><p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-slate-600">{settings?.closure ?? DEFAULT_CLOSURE}</p></div>,
-        <CombinedTable name="이천" rows={blocks[1]} info={info} />,
+        <Dashboard rows={total} info={info} settings={settings} wide />,
+        <CombinedTable id="sum" rows={total} info={info} settings={settings} missing={missing.length ? `${missing.map((c) => c.name).join(', ')} 리포트 미작성` : ''} />,
+        <div><CombinedTable id="valley" rows={blocks[0]} info={info} settings={settings} /><p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-slate-600">{settings?.closure ?? DEFAULT_CLOSURE}</p></div>,
+        <CombinedTable id="lake" rows={blocks[1]} info={info} settings={settings} />,
       ],
     });
   }
@@ -816,7 +849,7 @@
       if (!club) return { doc: null, prev: null };
       const existing = await Storage.getDoc(weekKey, club.id);
       const prev = await Storage.getLatestBefore(weekKey, club.id);
-      return { doc: existing || makeDoc(weekKey, club.id), prev };
+      return { doc: existing || makeDoc(weekKey, club.id, prev), prev };
     }, [weekKey, tab]);
     const refresh = useCallback(async () => {
       try { const r = await loadDoc(); setDoc(r.doc); setPrevDoc(r.prev); } catch (e) { setToast(e.message); }
@@ -876,6 +909,7 @@
       const [kind, a, b] = key.split('.');
       if (kind === 'v') { const v = d.values?.[a]?.[b]; return isNum(v) ? String(v) : ''; }
       if (kind === 'n') return d.notes?.[a] || '';
+      if (kind === 'l') return rowLabel(d, rowById(a));
       if (kind === 'images') return MeetingImages.asText(d.images);
       if (kind === 'files') return MeetingFiles.asText(d.files);
       return d[kind] || '';
@@ -893,12 +927,14 @@
       const src = from || doc;
       setDraft({
         values: Object.fromEntries(INPUT_ROWS.map((r) => [r.id, Object.fromEntries(COLS.map((c) => [c, isNum(src.values?.[r.id]?.[c]) ? String(src.values[r.id][c]) : '']))])),
+        labels: Object.fromEntries(ROWS.map((r) => [r.id, rowLabel(src, r)])),
         notes: { ...(src.notes || {}) }, refLabel: src.refLabel || '', memoCur: src.memoCur || '', memoPrev: src.memoPrev || '', images: src.images || [],
       });
     };
     const cancelEdit = () => { MeetingImages.discard((draft?.images || []).filter((i) => i.fresh).map((i) => i.path)); setDraft(null); };
     const draftToDoc = (d) => ({
       values: Object.fromEntries(INPUT_ROWS.map((r) => [r.id, Object.fromEntries(COLS.map((c) => [c, parseNum(d.values[r.id]?.[c])]))])),
+      labels: Object.fromEntries(ROWS.map((r) => [r.id, (d.labels[r.id] || '').trim()]).filter(([id, v]) => v && v !== rowById(id).label)),
       notes: Object.fromEntries(Object.entries(d.notes).map(([k, v]) => [k, (v || '').trim()]).filter(([, v]) => v)),
       refLabel: d.refLabel.trim(), memoCur: d.memoCur.trim(), memoPrev: d.memoPrev.trim(), images: MeetingImages.clean(d.images),
     });
@@ -909,6 +945,7 @@
       const keys = [
         ...INPUT_ROWS.flatMap((r) => COLS.map((c) => [`v.${r.id}.${c}`, `${r.label.replace(/\s*\(.*$/, '')} · ${COL_LABEL[c]}`])),
         ...ROWS.map((r) => [`n.${r.id}`, `${r.label.replace(/\s*\(.*$/, '')} · 비고`]),
+        ...ROWS.map((r) => [`l.${r.id}`, `${r.label.replace(/\s*\(.*$/, '')} · 구분 이름`]),
         ['refLabel', '참고 실적 제목'], ['memoCur', `${weekInfo(weekKey).y}년 특이사항`], ['memoPrev', `${weekInfo(weekKey).y - 1}년 특이사항`], ['images', '이미지'],
       ];
       const changes = keys.map(([key, field]) => ({ key, field, before: fieldOf(doc, key), after: fieldOf(probe, key) })).filter((c) => c.before !== c.after);
@@ -918,6 +955,7 @@
           const [kind, a, b] = c.key.split('.');
           if (kind === 'v') { (n.values[a] ||= {})[b] = nd.values[a][b]; }
           else if (kind === 'n') { n.notes = n.notes || {}; if (nd.notes[a]) n.notes[a] = nd.notes[a]; else delete n.notes[a]; }
+          else if (kind === 'l') { n.labels = n.labels || {}; if (nd.labels[a]) n.labels[a] = nd.labels[a]; else delete n.labels[a]; }
           else n[kind] = nd[kind];
         });
         n.updatedBy = by(); n.updatedAt = new Date().toISOString();
@@ -937,6 +975,7 @@
         const base = doc;
         setDraft({
           values: Object.fromEntries(INPUT_ROWS.map((row) => [row.id, Object.fromEntries(COLS.map((c) => { const v = r.values[row.id]?.[c]; return [c, isNum(v) ? String(Math.round(v * 1000) / 1000) : ''] }))])),
+          labels: Object.fromEntries(ROWS.map((row) => [row.id, rowLabel(base, row)])),
           notes: { ...(base.notes || {}), ...r.notes }, refLabel: r.refLabel || base.refLabel || '',
           memoCur: r.memoCur ?? base.memoCur ?? '', memoPrev: r.memoPrev ?? base.memoPrev ?? '', images: base.images || [], fromFile: file.name,
         });
@@ -977,6 +1016,13 @@
       if (next) { setSettings(next); setClosureDraft(null); setToast('저장되었습니다.'); }
     };
 
+    /** 통합본·월별 목표의 구분 이름 (모든 주차 공통) */
+    const renameSum = async (id, name) => {
+      const base = settings || { history: [] };
+      const next = await save(...SETTINGS, base, (n) => { n.labels = { ...(n.labels || {}), [id]: name }; },
+        { action: 'rename', target: `통합본 · ${name}`, changes: [{ key: id, field: '구분', before: sumName(settings, id), after: name }] }, (f, key) => sumName(f, key));
+      if (next) { setSettings(next); setToast(`구분 이름을 '${name}'(으)로 바꿨습니다.`); }
+    };
     const copyPrev = () => { if (prevDoc) { startEdit({ ...prevDoc, images: [] }); setToast(`${weekInfo(prevDoc.weekKey).label} 내용을 채웠습니다. 이번 주 숫자로 고친 뒤 저장해 주세요.`); } };
     const exportJson = async () => {
       const blob = new Blob([JSON.stringify(await Storage.listAll(), null, 2)], { type: 'application/json' });
@@ -989,6 +1035,7 @@
 
     const canEdit = (c) => !!c && (user.admin || c.teams.includes(user.team));
     const editable = canEdit(club);
+    const canRenameSum = canEdit(clubById('valley')); // 서버의 settings 작성 권한과 같음 (청평·관리자)
     const info = weekInfo(weekKey);
     const docs = yearDocs[weekKey] || {};
     const ready = !!(club && doc && doc.unitId === club.id && doc.weekKey === weekKey);
@@ -1071,13 +1118,13 @@
                   <Btn onClick={() => setPrinting(true)}><Icon name="Printer" className="h-4 w-4" /> 인쇄 · PDF · PPT</Btn>
                 </div>
                 <CombinedView weekKey={weekKey} docs={docs} targets={tgt} settings={settings}
-                  onOpenClub={setTab} canEdit={canEdit} onEditClosure={canEdit(clubById('valley')) ? () => setClosureDraft(settings?.closure ?? DEFAULT_CLOSURE) : null} />
+                  onOpenClub={setTab} onRename={canRenameSum ? renameSum : null} canEdit={canEdit} onEditClosure={canEdit(clubById('valley')) ? () => setClosureDraft(settings?.closure ?? DEFAULT_CLOSURE) : null} />
                 <MeetingFiles.Summary groups={CLUBS.map((c) => ({ name: c.name, files: docs[c.id]?.files }))} />
                 {closureDraft !== null && (
                   <div className="mt-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
                     <textarea rows={9} value={closureDraft} onChange={(e) => setClosureDraft(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-[12px]" />
                     <div className="mt-2 flex justify-end gap-2">
-                      <Btn onClick={() => setHistory({ title: '청평 휴장 기간 안내', sub: '통합본', items: settings?.history || [] })}><Icon name="History" className="h-4 w-4" /> 이력</Btn>
+                      <Btn onClick={() => setHistory({ title: '통합본 구분 이름·휴장 기간 안내', sub: '통합본', items: settings?.history || [] })}><Icon name="History" className="h-4 w-4" /> 이력</Btn>
                       <Btn onClick={() => setClosureDraft(null)}>취소</Btn>
                       <Btn variant="primary" onClick={saveClosure}><Icon name="Save" className="h-4 w-4" /> 저장</Btn>
                     </div>
@@ -1117,7 +1164,7 @@
                   </div>
                 </div>
                 {!editable && <p className="no-print mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {club.name} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)</p>}
-                {draft && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">노란 칸에 숫자를 넣으면 증감·달성율·총매출·가동률·객단가는 자동으로 계산됩니다. (금액 단위: 천원)</p>}
+                {draft && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">구분 칸의 글자를 고치면 이름이 바뀌고(비우면 기본 이름), 노란 칸에 숫자를 넣으면 증감·달성율·총매출·가동률·객단가는 자동으로 계산됩니다. (금액 단위: 천원)</p>}
                 <ClubSheet club={club} doc={doc} info={info} draft={draft} setDraft={setDraft} />
                 <div className="mt-5"><ClubMemo doc={doc} info={info} draft={draft} setDraft={setDraft} /></div>
                 {!draft && <MeetingFiles.List canEdit={editable} files={doc.files} folder={`sales/${weekKey}/${club.id}`} by={by()} onAdd={(list) => saveFiles([...(doc.files || []), ...list], `첨부 파일 추가: ${list.map((f) => f.name).join(', ')}`, '파일을 올렸습니다.')} onDelete={(f) => saveFiles((doc.files || []).filter((x) => x.id !== f.id), `첨부 파일 삭제: ${f.name}`, '파일을 삭제했습니다.')} />}
@@ -1128,12 +1175,12 @@
             {view === 'week' && tab === 'targets' && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
                 <h2 className="mb-4 text-xl font-bold text-slate-900">{year}년 월별 목표</h2>
-                <TargetsView year={year} targets={tgt} canEdit={canEdit} onSave={saveTargets}
+                <TargetsView settings={settings} onRename={canRenameSum ? renameSum : null} year={year} targets={tgt} canEdit={canEdit} onSave={saveTargets}
                   onHistory={() => setHistory({ title: `${year}년 월별 목표`, sub: '청평·이천', items: CLUBS.flatMap((c) => targets[c.id]?.history || []).sort((a, b) => (a.at < b.at ? 1 : -1)) })} />
               </div>
             )}
 
-            {view === 'month' && <MonthView year={year} month={month} yearDocs={yearDocs} targets={tgt} onOpen={open} />}
+            {view === 'month' && <MonthView settings={settings} year={year} month={month} yearDocs={yearDocs} targets={tgt} onOpen={open} />}
             {view === 'year' && <YearView year={year} yearDocs={yearDocs} onOpen={open} latestKey={latestKey} />}
           </main>
         </div>

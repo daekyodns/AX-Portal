@@ -89,6 +89,17 @@
   ];
   const UNITS = DIVISIONS.flatMap((d) => d.units.map((u) => ({ ...u, div: d, solo: d.units.length === 1 })));
   const unitById = (id) => UNITS.find((u) => u.id === id);
+  /* 화면에서 바꾼 구분·부문 이름 (doc.label). 바꾼 주부터 다음 변경 전까지 이어지고, 지난 주차 이름은 그대로 둡니다.
+   *  - 부문 이름: 그 부문 문서에 저장 (담당 부서·관리자)
+   *  - 여러 부문이 함께 쓰는 구분 이름: 'div-구분id' 문서에 저장 (관리자만 — 서버에서도 관리자만 허용) */
+  const divDocId = (d) => `div-${d.id}`;
+  const LABEL_IDS = [...UNITS.map((u) => u.id), ...DIVISIONS.filter((d) => d.units.length > 1).map(divDocId)];
+  function namedUnits(weekKey, yearDocs, carry) {
+    const weeks = Object.keys(yearDocs).filter((k) => k <= weekKey).sort().reverse();
+    const label = (id, base) => { const k = weeks.find((w) => yearDocs[w][id]?.label); return (k ? yearDocs[k][id].label : carry[id]) || base; };
+    const divs = Object.fromEntries(DIVISIONS.map((d) => [d.id, { ...d, name: label(divDocId(d), d.name) }]));
+    return UNITS.map((u) => ({ ...u, name: label(u.id, u.name), div: divs[u.div.id] }));
+  }
   const unitLabel = (u) => (u.solo ? u.name : `${u.div.name} · ${u.name}`);
 
   /* 2) 저장소 — Supabase (assets/meeting-store.js). (주차, 부문) 한 건 = 그 부문의 그 주 보고 */
@@ -187,8 +198,8 @@
   }
 
   /* ---------------- 수정 이력 패널 ---------------- */
-  const ACTION_LABEL = { edit: '수정', add: '추가', delete: '삭제', move: '순서 변경', copy: '지난 보고 불러오기', file: '첨부 파일' };
-  const FIELD_LABEL = { title: '주요 추진업무', content: '세부 내용', images: '이미지', files: '첨부 파일' };
+  const ACTION_LABEL = { edit: '수정', rename: '구분 이름 변경', add: '추가', delete: '삭제', move: '순서 변경', copy: '지난 보고 불러오기', file: '첨부 파일' };
+  const FIELD_LABEL = { label: '구분', title: '주요 추진업무', content: '세부 내용', images: '이미지', files: '첨부 파일' };
   const sameImages = (a, b) => JSON.stringify((a || []).map((i) => i.path)) === JSON.stringify((b || []).map((i) => i.path));
 
   function diffLines(before = '', after = '') {
@@ -207,7 +218,7 @@
     return out.filter((d) => !(d.t !== ' ' && d.s === '' && before && after));
   }
 
-  function HistoryPanel({ doc, filterId, onClearFilter, onClose }) {
+  function HistoryPanel({ unit, doc, filterId, onClearFilter, onClose }) {
     const items = doc.history.filter((h) => !filterId || h.itemId === filterId);
     const name = filterId && doc.history.find((h) => h.itemId === filterId)?.target;
     return (
@@ -215,7 +226,7 @@
         <aside className="slide-in absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">수정 이력 · {unitLabel(unitById(doc.unitId))}</h2>
+              <h2 className="text-base font-bold text-slate-900">수정 이력 · {unitLabel(unit)}</h2>
               <p className="text-xs text-slate-500">{weekInfo(doc.weekKey).full} · {items.length}건</p>
             </div>
             <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="닫기"><Icon name="X" className="h-5 w-5" /></button>
@@ -310,14 +321,35 @@
     );
   }
 
+  /* 이름 칸: 클릭하면 바로 수정 (Enter 저장 · Esc 취소 · 바깥 클릭 시 저장). onSave 가 없으면 글자만 보입니다. */
+  function InlineName({ value, onSave, title = '클릭하여 구분 이름 수정' }) {
+    const [draft, setDraft] = useState(null);
+    const finish = () => { if (draft === null) return; const v = draft.trim(); setDraft(null); if (v && v !== value) onSave(v); };
+    if (!onSave) return <span className="break-keep">{value}</span>;
+    if (draft !== null) return (
+      <input autoFocus value={draft} maxLength={60} onChange={(e) => setDraft(e.target.value)} onBlur={finish} aria-label="구분 이름"
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); finish(); } if (e.key === 'Escape') setDraft(null); }}
+        className="w-full min-w-[4rem] rounded border border-navy-500 bg-white px-1.5 py-1 text-center text-sm font-bold text-slate-900 ring-2 ring-navy-100 focus:outline-none" />
+    );
+    return (
+      <button onClick={() => setDraft(value)} title={title}
+        className="group/lbl inline-flex max-w-full items-center justify-center gap-1 rounded px-1 py-0.5 hover:bg-white hover:text-navy-700">
+        <span className="break-keep">{value}</span>
+        <Icon name="Pencil" className="no-print h-3 w-3 shrink-0 opacity-40 group-hover/lbl:opacity-100" />
+      </button>
+    );
+  }
+
   /* 왼쪽 [구분][부문] 칸 — 부문이 하나뿐인 구분은 두 칸을 합칩니다 (PPT와 같게) */
   const headCell = 'border border-slate-300 bg-slate-100 px-2 py-3 text-center align-middle font-bold text-slate-800 break-keep';
-  function UnitCells({ unit, rowSpan, showDiv = true, divSpan, extra }) {
-    if (unit.solo) return <td rowSpan={rowSpan} colSpan={2} className={headCell}>{unit.name}{extra}</td>;
+  function UnitCells({ unit, rowSpan, showDiv = true, divSpan, extra, onRename, canRename }) {
+    const save = (id, before) => (canRename?.(id, unit) ? (name) => onRename(id, before, name) : null);
+    const unitName = <InlineName value={unit.name} onSave={save(unit.id, unit.name)} />;
+    if (unit.solo) return <td rowSpan={rowSpan} colSpan={2} className={headCell}>{unitName}{extra}</td>;
     return (
       <>
-        {showDiv && <td rowSpan={divSpan || rowSpan} className={headCell}>{unit.div.name}</td>}
-        <td rowSpan={rowSpan} className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800 break-keep">{unit.name}{extra}</td>
+        {showDiv && <td rowSpan={divSpan || rowSpan} className={headCell}><InlineName value={unit.div.name} onSave={save(divDocId(unit.div), unit.div.name)} /></td>}
+        <td rowSpan={rowSpan} className="border border-slate-300 px-2 py-3 text-center align-middle font-bold text-slate-800 break-keep">{unitName}{extra}</td>
       </>
     );
   }
@@ -341,7 +373,7 @@
   }
 
   /* ---------------- 부문 한 칸 작성 화면 ---------------- */
-  function UnitSheet({ unit, doc, readOnly, editingId, setEditingId, actions }) {
+  function UnitSheet({ unit, doc, readOnly, editingId, setEditingId, actions, naming }) {
     const items = doc.items || [];
     const rows = items.length + (readOnly ? 0 : 1); // + 추가 줄
     return (
@@ -351,7 +383,7 @@
           <tbody>
             {items.map((it, i) => (
               <tr key={it.id} className={`align-top ${editingId === it.id ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}`}>
-                {i === 0 && <UnitCells unit={unit} rowSpan={rows} />}
+                {i === 0 && <UnitCells unit={unit} rowSpan={rows} {...naming} />}
                 <td className="border border-slate-300 px-3 py-2.5">
                   <ItemCell item={it} index={i} count={items.length} readOnly={readOnly} editing={editingId === it.id} actions={actions} setEditingId={setEditingId} />
                 </td>
@@ -361,7 +393,7 @@
               <tr className="align-top"><UnitCells unit={unit} rowSpan={1} /><td className="border border-slate-300 px-3 py-2.5 text-sm text-slate-300">미작성</td></tr>
             )}
             {!readOnly && <tr className={`align-top ${editingId === 'new' ? 'bg-amber-50/40' : ''}`}>
-              {items.length === 0 && <UnitCells unit={unit} rowSpan={1} />}
+              {items.length === 0 && <UnitCells unit={unit} rowSpan={1} {...naming} />}
               <td className="border border-slate-300 px-3 py-2">
                 {editingId === 'new'
                   ? <ItemEditor item={{ title: '', content: '', images: [] }} onSave={(d) => actions.addItem(d)} onCancel={() => setEditingId(null)} />
@@ -377,18 +409,17 @@
   }
 
   /* ---------------- 전체 모아보기 = PPT 한 장 ---------------- */
-  function GroupSheet({ docs, compact, onOpenUnit, canEdit }) {
+  function GroupSheet({ units, docs, compact, onOpenUnit, canEdit, naming }) {
     return (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] border-collapse">
           <SheetHead compact={compact} />
           <tbody>
-            {DIVISIONS.map((d) => d.units.map((u0, i) => {
-              const u = unitById(u0.id);
+            {units.map((u, i) => {
               const sm = unitSummary(docs?.[u.id]);
               return (
                 <tr key={u.id} className="group align-top">
-                  <UnitCells unit={u} rowSpan={1} showDiv={i === 0} divSpan={d.units.length} />
+                  <UnitCells unit={u} rowSpan={1} showDiv={i === 0 || units[i - 1].div !== u.div} divSpan={u.div.units.length} {...naming} />
                   <td className="border border-slate-300 px-3 py-2.5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1"><UnitItems doc={docs?.[u.id]} compact={compact} /></div>
@@ -403,7 +434,7 @@
                   </td>
                 </tr>
               );
-            }))}
+            })}
           </tbody>
         </table>
       </div>
@@ -411,7 +442,7 @@
   }
 
   /* ---------------- 부문 탭 ---------------- */
-  function UnitTabs({ unitId, setUnitId, docs, myUnitId }) {
+  function UnitTabs({ units, unitId, setUnitId, docs, myUnitId }) {
     const ws = weekSummary(docs);
     return (
       <div className="-mx-4 mb-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -420,11 +451,11 @@
             className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${unitId === 'all' ? 'bg-navy-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
             전체 보기 <span className={`ml-1 text-xs ${unitId === 'all' ? 'text-navy-100' : 'text-slate-400'}`}>{ws.written}/{ws.count}</span>
           </button>
-          {DIVISIONS.map((d) => (
+          {[...new Set(units.map((u) => u.div))].map((d) => (
             <React.Fragment key={d.id}>
               <span className="mx-0.5 h-6 w-px bg-slate-200" />
               {d.units.length > 1 && <span className="px-1 text-[11px] font-semibold text-slate-400">{d.name}</span>}
-              {d.units.map((u) => {
+              {units.filter((u) => u.div === d).map((u) => {
                 const sm = unitSummary(docs?.[u.id]);
                 const active = unitId === u.id;
                 return (
@@ -496,12 +527,12 @@
   }
 
   /* ---------------- 월간 · 연간 보기 ---------------- */
-  function MonthView({ year, month, unitId, yearDocs, onOpen }) {
-    const unit = unitById(unitId);
+  function MonthView({ year, month, unitId, yearDocs, namesAt, onOpen }) {
     return (
       <div className="space-y-5">
         {mondaysOfMonth(year, month).map((k) => {
           const info = weekInfo(k), docs = yearDocs[k] || {};
+          const units = namesAt(k), unit = units.find((u) => u.id === unitId);
           const sm = unit ? unitSummary(docs[unit.id]) : null;
           const ws = weekSummary(docs);
           return (
@@ -519,7 +550,7 @@
                 ? (sm.written
                     ? <div className="overflow-x-auto"><table className="w-full min-w-[600px] border-collapse"><SheetHead compact /><tbody><tr className="align-top"><UnitCells unit={unit} rowSpan={1} /><td className="border border-slate-300 px-3 py-2.5"><UnitItems doc={docs[unit.id]} compact /></td></tr></tbody></table></div>
                     : <div className="rounded-lg bg-slate-50 py-8 text-center text-sm text-slate-400">{unitLabel(unit)} — 아직 작성된 내용이 없습니다.</div>)
-                : (ws.written ? <GroupSheet docs={docs} compact /> : <div className="rounded-lg bg-slate-50 py-8 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</div>)}
+                : (ws.written ? <GroupSheet units={units} docs={docs} compact /> : <div className="rounded-lg bg-slate-50 py-8 text-center text-sm text-slate-400">아직 작성된 내용이 없습니다.</div>)}
             </section>
           );
         })}
@@ -527,12 +558,12 @@
     );
   }
 
-  function YearView({ year, yearDocs, onOpen, todayKey }) {
+  function YearView({ units, year, yearDocs, onOpen, todayKey }) {
     return (
       <div>
         <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-white px-4 py-3 text-xs text-slate-500 ring-1 ring-slate-200">
           <span className="font-semibold text-slate-700">칸 순서</span>
-          {UNITS.map((u, i) => <span key={u.id}>{i + 1}. {u.name}</span>)}
+          {units.map((u, i) => <span key={u.id}>{i + 1}. {u.name}</span>)}
           <span className="ml-auto inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-fairway-500" /> 작성</span>
           <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-slate-200" /> 미작성</span>
         </div>
@@ -555,7 +586,7 @@
                         <button onClick={() => onOpen(k, 'all')} className={`w-12 text-left text-sm font-semibold hover:underline ${k === todayKey ? 'text-fairway-600' : 'text-slate-700'}`}>{weekInfo(k).n}주차</button>
                         <span className="w-10 text-xs text-slate-400">{weekInfo(k).short}</span>
                         <span className="flex flex-1 gap-0.5">
-                          {UNITS.map((u) => (
+                          {units.map((u) => (
                             <button key={u.id} onClick={() => onOpen(k, u.id)} title={u.name}
                               className={`h-4 flex-1 rounded-sm transition hover:ring-2 hover:ring-navy-200 ${unitSummary(yearDocs[k]?.[u.id]).written ? 'bg-fairway-500' : 'bg-slate-200'}`} />
                           ))}
@@ -642,6 +673,7 @@
     const [doc, setDoc] = useState(null);
     const [prevDoc, setPrevDoc] = useState(null);
     const [yearDocs, setYearDocs] = useState({});
+    const [carry, setCarry] = useState({}); // 지난해까지 바꾼 구분·부문 이름 { id: 이름 }
     const [editingId, setEditingId] = useState(null);
     const [history, setHistory] = useState(null); // null | { itemId }
     const [toast, setToast] = useState('');
@@ -664,6 +696,14 @@
       try { setYearDocs(await Storage.listYear(year)); } catch (e) { setToast(e.message); }
     }, [year]);
     useEffect(() => { reloadYear(); }, [reloadYear]);
+    useEffect(() => {
+      let alive = true;
+      Promise.all(LABEL_IDS.map((id) => Storage.getLatestBefore(`${year}-01-01`, id)))
+        .then((ds) => { if (alive) setCarry(Object.fromEntries(LABEL_IDS.map((id, i) => [id, ds[i]?.label]).filter(([, v]) => v))); })
+        .catch((e) => { if (alive) setToast(e.message); });
+      return () => { alive = false; };
+    }, [year]);
+    const namesAt = (k) => namedUnits(k, yearDocs, carry);
 
     const loadDoc = useCallback(async () => {
       if (unitId === 'all') return { doc: null, prev: null };
@@ -697,6 +737,7 @@
       const build = (base) => {
         const n = JSON.parse(JSON.stringify(base));
         n.items = n.items || [];
+        if (!n.label && unit.name !== unitById(unitId).name) n.label = unit.name; // 바꾼 이름을 이번 주 문서에도 남겨 해가 바뀌어도 이어지게 함
         mutator(n);
         n.history.unshift({ id: uid(), at: new Date().toISOString(), by: by(), ...entry });
         return n;
@@ -739,6 +780,21 @@
       const ok = await commit((n) => { n.files = (n.files || []).filter((x) => x.id !== f.id); }, fileEntry(`첨부 파일 삭제: ${f.name}`, cur, cur.filter((x) => x.id !== f.id)));
       if (ok) setToast('파일을 삭제했습니다.');
       return ok;
+    };
+    /** 구분·부문 이름 바꾸기: 항상 서버의 최신 문서에 이름만 고쳐 저장합니다 (id = 부문 id 또는 div-구분id) */
+    const renameLabel = async (id, before, name) => {
+      try {
+        for (let tries = 0; ; tries++) {
+          const n = (await Storage.getDoc(weekKey, id)) || makeUnitWeek(weekKey, id);
+          if (n.label && n.label !== before) { setToast('다른 분이 이 이름을 먼저 바꿨습니다. 최신 이름을 확인해 주세요.'); break; }
+          n.label = name;
+          n.history = [{ id: uid(), at: new Date().toISOString(), by: by(), action: 'rename', target: name, changes: [{ field: 'label', before, after: name }] }, ...(n.history || [])];
+          try { await Storage.saveDoc(weekKey, id, n); } catch (e) { if (e instanceof MeetingConflict && tries < 2) continue; throw e; }
+          setToast(`이름을 '${name}'(으)로 바꿨습니다. 다음 주부터도 이 이름으로 시작합니다.`);
+          break;
+        }
+      } catch (e) { setToast(e.message); }
+      await Promise.all([refresh(), reloadYear()]);
     };
     const fileFolder = () => `group/${weekKey}/${unitId}`;
     const now = () => new Date().toISOString();
@@ -795,9 +851,11 @@
       URL.revokeObjectURL(a.href);
     };
 
-    const unit = unitById(unitId);
+    const units = namesAt(weekKey);
+    const unit = units.find((u) => u.id === unitId);
     const canEdit = (u) => !!u && (user.admin || u.teams.includes(user.team));
     const editable = canEdit(unit);
+    const naming = { onRename: renameLabel, canRename: (id, u) => (id.startsWith('div-') ? user.admin : canEdit(u)) };
     const sm = unitSummary(doc);
     const info = weekInfo(weekKey);
     const docs = yearDocs[weekKey] || {};
@@ -850,7 +908,7 @@
               ))}
             </div>
 
-            {view !== 'year' && <UnitTabs unitId={unitId} setUnitId={setUnitId} docs={docs} myUnitId={user.unitId} />}
+            {view !== 'year' && <UnitTabs units={units} unitId={unitId} setUnitId={setUnitId} docs={docs} myUnitId={user.unitId} />}
 
             {view === 'week' && unitId === 'all' && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
@@ -863,8 +921,8 @@
                   <Btn onClick={() => setPrinting('all')}><Icon name="Printer" className="h-4 w-4" /> 인쇄</Btn>
                 </div>
                 <p className="mb-3 text-xs text-slate-400">연필 버튼이 보이는 부문은 작성·수정할 수 있습니다. (담당 부서와 관리자만 작성 가능)</p>
-                <GroupSheet docs={docs} onOpenUnit={setUnitId} canEdit={canEdit} />
-                <MeetingFiles.Summary groups={UNITS.map((u) => ({ name: unitLabel(u), files: docs[u.id]?.files }))} />
+                <GroupSheet units={units} docs={docs} onOpenUnit={setUnitId} canEdit={canEdit} naming={naming} />
+                <MeetingFiles.Summary groups={units.map((u) => ({ name: unitLabel(u), files: docs[u.id]?.files }))} />
               </div>
             )}
 
@@ -886,24 +944,24 @@
                 </div>
                 {sm.last && <p className="mb-3 text-xs text-slate-400">최종 수정: {who(sm.last.by)} · {fmtDT(sm.last.at)} ({ACTION_LABEL[sm.last.action]})</p>}
                 {!editable && <p className="no-print mb-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"><Icon name="Lock" className="h-3.5 w-3.5" /> {unit.teams.join(', ')} 담당자와 관리자만 작성할 수 있습니다. (보기만 가능)</p>}
-                <UnitSheet unit={unit} doc={doc} readOnly={!editable} editingId={editingId} setEditingId={setEditingId} actions={actions} />
+                <UnitSheet unit={unit} doc={doc} readOnly={!editable} editingId={editingId} setEditingId={setEditingId} actions={actions} naming={naming} />
                 <MeetingFiles.List canEdit={editable} files={doc.files} folder={fileFolder()} by={by()} onAdd={addFiles} onDelete={deleteFile} />
               </div>
             )}
 
             {view === 'week' && unitId !== 'all' && !ready && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">불러오는 중...</div>}
 
-            {view === 'month' && <MonthView year={year} month={month} unitId={unitId} yearDocs={yearDocs} onOpen={open} />}
-            {view === 'year' && <YearView year={year} yearDocs={yearDocs} onOpen={open} todayKey={todayKey} />}
+            {view === 'month' && <MonthView year={year} month={month} unitId={unitId} yearDocs={yearDocs} namesAt={namesAt} onOpen={open} />}
+            {view === 'year' && <YearView units={units} year={year} yearDocs={yearDocs} onOpen={open} todayKey={todayKey} />}
           </main>
         </div>
 
         {history && ready && (
-          <HistoryPanel doc={doc} filterId={history.itemId} onClearFilter={() => setHistory({ itemId: null })} onClose={() => setHistory(null)} />
+          <HistoryPanel unit={unit} doc={doc} filterId={history.itemId} onClearFilter={() => setHistory({ itemId: null })} onClose={() => setHistory(null)} />
         )}
         {printing && (
           <AXPrintPreview title={`${REPORT_TITLE} · ${info.full}`} onClose={() => setPrinting(null)}
-            reports={[printing === 'all' ? printReport(UNITS, docs, weekKey) : printReport([unit], { [unit.id]: doc }, weekKey)]} />
+            reports={[printing === 'all' ? printReport(units, docs, weekKey) : printReport([unit], { [unit.id]: doc }, weekKey)]} />
         )}
         {toast && (
           <div className="fade-in fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-navy-800 px-4 py-3 text-sm font-medium text-white shadow-lg">
