@@ -346,35 +346,43 @@
     );
   }
 
-  /* 대시보드: 맨 왼쪽 총합계(4개 항목의 합) + 골프장 합계 4개 항목 */
-  const DASH = [{ id: 'total', dash: '총합계' }, ...ITEMS];
+  /* 대시보드: 총합계(4개 항목의 합) → 연간 누적 총합계 → 골프장 합계 4개 항목
+   *  카드의 큰 숫자·달성·전년 대비는 월 누적(D·E·H), yr 카드는 연간 누적(J·K·N) 값입니다. */
+  const DASH = [
+    { id: 'total', dash: '총합계', box: 'border-navy-600 bg-navy-50', head: 'font-bold text-navy-800' },
+    { id: 'total', dash: '총합계', yr: true, box: 'border-sky-300 bg-sky-100', head: 'font-bold text-sky-900' },
+    ...ITEMS,
+  ];
   function Dashboard({ rows, info, wide, settings }) {
     return (
-      <div className={`grid gap-3 ${wide ? 'grid-cols-5' : 'grid-cols-2 lg:grid-cols-5'}`}>
+      <div className={`grid ${wide ? 'grid-cols-6 gap-2' : 'grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6'}`}>
         {DASH.map((it) => {
           const r = rows.find((x) => x.id === it.id);
-          const isTotal = it.id === 'total';
-          const ach = r.E, up = isNum(r.H) && r.H >= 0;
+          const [amount, ach, yoy] = it.yr ? [r.J, r.K, r.N] : [r.D, r.E, r.H];
+          const up = isNum(yoy) && yoy >= 0;
+          const name = settings?.labels?.[it.id] || it.dash;
           return (
-            <div key={it.id} className={`rounded-xl border ${wide ? 'p-3' : 'p-4'} ${isTotal ? `border-navy-600 bg-navy-50 ${wide ? '' : 'col-span-2 lg:col-span-1'}` : 'border-slate-200 bg-white'}`}>
-              <p className={`text-xs ${isTotal ? 'font-bold text-navy-800' : 'font-semibold text-slate-500'}`}>{settings?.labels?.[it.id] || it.dash}</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{int(r.D) || '—'}<span className="ml-1 text-xs font-medium text-slate-400">천원</span></p>
-              <p className="text-[11px] text-slate-400">{info.label} 누적 ({info.mo})</p>
+            <div key={it.yr ? 'total-yr' : it.id} className={`rounded-xl border p-3 ${wide ? '' : 'xl:p-4'} ${it.box || 'border-slate-200 bg-white'}`}>
+              <p className={`text-xs ${it.head || 'font-semibold text-slate-500'}`}>{it.yr ? `연간 누적 ${name}` : name}</p>
+              <p className={`mt-1 whitespace-nowrap font-bold tabular-nums tracking-tight text-slate-900 ${wide ? 'text-lg' : 'text-xl'}`}>{int(amount) || '—'}<span className="ml-1 text-xs font-medium text-slate-400">천원</span></p>
+              <p className="text-[11px] text-slate-400">{it.yr ? `${info.y}년 누적` : `${info.label} 누적`} <span className="whitespace-nowrap">({it.yr ? info.yr : info.mo})</span></p>
               <div className="mt-3 flex items-center justify-between text-xs">
-                <span className="text-slate-500">월 목표 달성</span>
+                <span className="text-slate-500">{it.yr ? '누적 목표 달성' : '월 목표 달성'}</span>
                 <b className="tabular-nums text-slate-800">{pct(ach) || '—'}</b>
               </div>
-              <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
+              <div className={`mt-1 h-2 overflow-hidden rounded-full ${it.box ? 'bg-white' : 'bg-slate-100'}`}>
                 <div className="h-full rounded-full bg-navy-600" style={{ width: `${Math.max(0, Math.min(100, (ach || 0) * 100))}%` }} />
               </div>
-              <div className="mt-2 flex items-center justify-between text-xs">
+              <div className="mt-2 flex items-center justify-between whitespace-nowrap text-xs">
                 <span className="text-slate-500">전년 대비</span>
-                {isNum(r.H)
-                  ? <b className={`inline-flex items-center gap-0.5 tabular-nums ${up ? 'text-emerald-700' : 'text-rose-600'}`}>{up ? '▲' : '▼'} {pct(Math.abs(r.H))} <span className="font-medium">{up ? '증가' : '감소'}</span></b>
+                {isNum(yoy)
+                  ? <b className={`inline-flex items-center gap-0.5 tabular-nums ${up ? 'text-emerald-700' : 'text-rose-600'}`}>{up ? '▲' : '▼'} {pct(Math.abs(yoy))} <span className="font-medium">{up ? '증가' : '감소'}</span></b>
                   : <span className="text-slate-400">—</span>}
               </div>
-              <div className="mt-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-                연간 누적 <b className="tabular-nums text-slate-700">{int(r.J) || '—'}</b> · 달성 <b className="tabular-nums text-slate-700">{pct(r.K) || '—'}</b>
+              <div className={`mt-2 border-t pt-2 text-[11px] text-slate-500 ${it.box ? 'border-slate-200' : 'border-slate-100'}`}>
+                {it.yr
+                  ? <><span className="block whitespace-nowrap">누적 목표 <b className="tabular-nums text-slate-700">{int(r.I) || '—'}</b></span><span className="block whitespace-nowrap">전년 누적 <b className="tabular-nums text-slate-700">{int(r.L) || '—'}</b></span></>
+                  : <><span className="block whitespace-nowrap">연간 누적 <b className="tabular-nums text-slate-700">{int(r.J) || '—'}</b></span><span className="block whitespace-nowrap">누적 달성 <b className="tabular-nums text-slate-700">{pct(r.K) || '—'}</b></span></>}
               </div>
             </div>
           );
